@@ -1,0 +1,14 @@
+{
+  "name": "datascope-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DataScope 端到端测试（Playwright，针对真实浏览器与真实数据库）",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

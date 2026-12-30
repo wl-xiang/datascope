@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Go vet
+        run: go vet ./...
+      - name: Go unit tests
+        run: go test ./...
+      - name: Web typecheck & unit tests
+        working-directory: web
+        run: |
+          npm run lint
+          npm run test
+      - name: Build web bundle and verify dist
+        working-directory: web
+        run: npm run build
+      - name: Check dist strict
+        run: make check-dist CHECK_DIST_FLAGS=--strict
+      - name: Build binary (linux amd64)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: make build

@@ -1,0 +1,11 @@
+/bin/
+/config.json
+/data/
+*.log
+/web/dist/*
+!/web/dist/.gitkeep
+/web/node_modules/
+/e2e/node_modules/
+/e2e/test-results/
+/e2e/playwright-report/
+/playwright-report/

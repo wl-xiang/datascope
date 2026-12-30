@@ -1,0 +1,20 @@
+{
+  "host": "0.0.0.0",
+  "port": 9100,
+  "data_dir": "data",
+  "db_file": "data/datascope.db",
+  "secret_key": "",
+  "log_level": "info",
+  "session_ttl_hours": 12,
+  "query_timeout_seconds": 30,
+  "max_page_size": 500,
+  "export_max_rows": 100000,
+  "batch_edit_max_cells": 500,
+  "batch_delete_max_rows": 200,
+  "datasource_pool_size": 4,
+  "display_timezone": "Asia/Shanghai",
+  "login_max_failures": 5,
+  "login_lock_minutes": 5,
+  "mask_keep_prefix": 3,
+  "mask_keep_suffix": 4
+}

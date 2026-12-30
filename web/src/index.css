@@ -1,0 +1,456 @@
+@tailwind base;
+@tailwind components;
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+    border-color: hsl(var(--border));
+  }
+  html {
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    tab-size: 4;
+  }
+  body {
+    margin: 0;
+    line-height: inherit;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-size: inherit;
+    font-weight: inherit;
+    margin: 0;
+  }
+  p, blockquote, dl, dd, hr, figure, pre {
+    margin: 0;
+  }
+  ul, ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+  b, strong {
+    font-weight: bolder;
+  }
+  code, kbd, samp, pre {
+    font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+    font-size: 1em;
+  }
+  small {
+    font-size: 80%;
+  }
+  table {
+    text-indent: 0;
+    border-color: inherit;
+    border-collapse: collapse;
+  }
+  button, input, optgroup, select, textarea {
+    font-family: inherit;
+    font-size: 100%;
+    line-height: inherit;
+    color: inherit;
+    margin: 0;
+    padding: 0;
+  }
+  button, select {
+    text-transform: none;
+  }
+  button, [type='button'], [type='reset'], [type='submit'] {
+    -webkit-appearance: button;
+    background-color: transparent;
+    background-image: none;
+    cursor: pointer;
+  }
+  :disabled {
+    cursor: default;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    opacity: 1;
+    color: hsl(var(--muted-foreground));
+  }
+  img, svg, video, canvas, audio, iframe, embed, object {
+    display: block;
+    vertical-align: middle;
+  }
+  img, video {
+    max-width: 100%;
+    height: auto;
+  }
+  [hidden] {
+    display: none;
+  }
+}
+
+@tailwind utilities;
+
+:root {
+  --radius: 12px;
+  --background: 220 33% 97%;
+  --foreground: 224 30% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 224 30% 12%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 224 30% 12%;
+  --primary: 234 72% 56%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 220 22% 93%;
+  --secondary-foreground: 224 28% 18%;
+  --muted: 220 20% 94%;
+  --muted-foreground: 220 10% 46%;
+  --accent: 234 64% 95%;
+  --accent-foreground: 234 62% 36%;
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 152 60% 36%;
+  --success-foreground: 0 0% 100%;
+  --warning: 35 92% 50%;
+  --warning-foreground: 30 40% 15%;
+  --border: 220 16% 86%;
+  --input: 220 16% 82%;
+  --ring: 234 72% 56%;
+}
+
+.dark {
+  --background: 225 22% 8%;
+  --foreground: 220 22% 94%;
+  --card: 225 18% 13%;
+  --card-foreground: 220 22% 94%;
+  --popover: 225 18% 15%;
+  --popover-foreground: 220 22% 94%;
+  --primary: 234 86% 68%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 225 15% 18%;
+  --secondary-foreground: 220 20% 92%;
+  --muted: 225 14% 17%;
+  --muted-foreground: 220 12% 65%;
+  --accent: 234 45% 22%;
+  --accent-foreground: 234 85% 86%;
+  --destructive: 0 70% 58%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 152 52% 45%;
+  --success-foreground: 0 0% 100%;
+  --warning: 38 92% 56%;
+  --warning-foreground: 30 50% 12%;
+  --border: 225 14% 24%;
+  --input: 225 14% 27%;
+  --ring: 234 86% 68%;
+}
+
+@layer base {
+  * {
+    border-color: hsl(var(--border));
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.5;
+    background-image:
+      radial-gradient(900px 520px at 8% -8%, rgba(99, 102, 241, 0.16), transparent 60%),
+      radial-gradient(760px 460px at 96% 8%, rgba(56, 189, 248, 0.12), transparent 62%),
+      radial-gradient(700px 520px at 55% 108%, rgba(168, 85, 247, 0.10), transparent 60%);
+    background-attachment: fixed;
+  }
+  .dark body {
+    background-image:
+      radial-gradient(900px 520px at 8% -8%, rgba(99, 102, 241, 0.22), transparent 60%),
+      radial-gradient(760px 460px at 96% 8%, rgba(14, 165, 233, 0.14), transparent 62%),
+      radial-gradient(700px 520px at 55% 108%, rgba(147, 51, 234, 0.12), transparent 60%);
+  }
+  code,
+  pre {
+    font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  }
+}
+
+/* Glassmorphism with graceful fallback when backdrop-filter is unsupported (NFR-COMPAT-03) */
+.glass {
+  background-color: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+.dark .glass {
+  background-color: rgba(20, 22, 28, 0.68);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background-color: rgba(255, 255, 255, 0.94);
+  }
+  .dark .glass {
+    background-color: rgba(20, 22, 28, 0.94);
+  }
+}
+.glass-subtle {
+  background-color: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}
+.dark .glass-subtle {
+  background-color: rgba(20, 22, 28, 0.5);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Thin scrollbars (Chrome 84 compatible) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.42);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.6);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes ds-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ds-spin {
+  animation: ds-spin 0.8s linear infinite;
+}
+
+@keyframes ds-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ds-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.ds-overlay[data-state='open'] {
+  animation: ds-fade-in 160ms ease-out;
+}
+.ds-popover[data-state='open'] {
+  animation: ds-scale-in 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---------- Application layout & data table ---------- */
+.ds-bg {
+  position: relative;
+}
+.ds-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(90px);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.ds-blob-a {
+  width: 440px;
+  height: 440px;
+  background: rgba(99, 102, 241, 0.35);
+  top: -140px;
+  left: -90px;
+}
+.ds-blob-b {
+  width: 380px;
+  height: 380px;
+  background: rgba(56, 189, 248, 0.28);
+  bottom: -120px;
+  right: -70px;
+}
+.ds-topbar {
+  background-color: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+.dark .ds-topbar {
+  background-color: rgba(18, 20, 26, 0.8);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ds-topbar {
+    background-color: rgba(255, 255, 255, 0.97);
+  }
+  .dark .ds-topbar {
+    background-color: rgba(18, 20, 26, 0.97);
+  }
+  .ds-action-bar {
+    background-color: rgba(255, 255, 255, 0.98) !important;
+  }
+  .dark .ds-action-bar {
+    background-color: rgba(24, 26, 34, 0.98) !important;
+  }
+}
+.glass-panel {
+  background-color: rgba(255, 255, 255, 0.42);
+}
+.dark .glass-panel {
+  background-color: rgba(20, 22, 28, 0.36);
+}
+.ds-sidebar {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.ds-toolbar {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.ds-action-bar {
+  background-color: rgba(255, 255, 255, 0.86);
+  border-color: rgba(148, 163, 184, 0.45);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+.dark .ds-action-bar {
+  background-color: rgba(24, 26, 34, 0.88);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.ds-filter-panel {
+  background-color: rgba(255, 255, 255, 0.72);
+}
+.dark .ds-filter-panel {
+  background-color: rgba(24, 26, 34, 0.65);
+}
+.ds-scroll {
+  overscroll-behavior: contain;
+}
+.ds-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.ds-th {
+  position: relative;
+  height: 40px;
+  padding: 0 12px;
+  text-align: left;
+  vertical-align: middle;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  background-color: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid hsl(var(--border));
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dark .ds-th {
+  background-color: rgba(26, 28, 36, 0.95);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ds-th {
+    background-color: hsl(var(--card));
+  }
+}
+.ds-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.ds-td {
+  padding: 7px 12px;
+  border-bottom: 1px solid hsl(var(--border) / 0.65);
+  vertical-align: middle;
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ds-td-idx {
+  overflow: visible;
+  text-align: center;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+.ds-td-actions {
+  overflow: visible;
+  text-align: center;
+  padding: 4px 6px;
+}
+.ds-row:hover {
+  background-color: hsl(var(--muted) / 0.55);
+}
+.ds-row-deleted {
+  opacity: 0.6;
+  background-color: hsl(var(--destructive) / 0.07);
+}
+.ds-row-deleted .ds-td {
+  text-decoration: line-through;
+}
+.ds-row-error {
+  background-color: hsl(var(--destructive) / 0.08);
+}
+.ds-row-edited {
+  background-color: hsl(var(--primary) / 0.045);
+}
+.ds-cell-editable {
+  cursor: cell;
+}
+.ds-cell-editable:hover {
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.4);
+}
+.ds-cell-pending {
+  background-color: hsl(var(--primary) / 0.1);
+}
+.ds-skeleton {
+  background: linear-gradient(90deg, hsl(var(--muted)) 25%, hsl(var(--muted) / 0.45) 37%, hsl(var(--muted)) 63%);
+  background-size: 400% 100%;
+  animation: ds-shimmer 1.4s ease infinite;
+  border-radius: 6px;
+}
+@keyframes ds-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+[data-state='indeterminate'] .ds-check-icon {
+  display: none;
+}
+[data-state='indeterminate'] .ds-check-dash {
+  display: block;
+}
+input[type='date'],
+input[type='datetime-local'] {
+  color-scheme: light;
+}
+.dark input[type='date'],
+.dark input[type='datetime-local'] {
+  color-scheme: dark;
+}
