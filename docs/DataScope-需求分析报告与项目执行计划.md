@@ -312,13 +312,14 @@ type Dialect interface {
 | FR-USER-05 | 禁用/启用用户；禁用后立即撤销会话 | P0 |
 | FR-USER-06 | 不允许禁用最后一个启用的管理员；用户不提供物理删除，只做禁用（保留审计关联） | P0 |
 | FR-USER-07 | 密码强度：最少 8 位，至少包含字母与数字 | P0 |
+| FR-USER-08 | 用户批量导入：支持下载 CSV 上传模板（UTF-8 BOM + `#` 注释说明，兼容中文/英文表头），上传后先预览逐行参数校验结果（用户名为空/非法/与系统现有用户重复/与文件内其他行重复、显示名长度、密码强度、角色合法、非 UTF-8 或 .xlsx 文件拦截）；单行失败则整批禁用导入；确认时服务端二次校验并在单事务中原子写入（全成功才入库，否则整批回滚）；单次上限 200 人，写入审计 `user.batch_import` | P0 |
 
 ### 4.4 数据源管理（FR-DS，管理员）
 
 | 编号 | 需求 | 优先级 |
 |---|---|---|
 | FR-DS-01 | 数据源列表：名称、类型、库名、状态（启用/禁用）、授权用户数、最近测试结果 | P0 |
-| FR-DS-02 | 新建/编辑表单按类型动态展示字段：主机、端口（按类型给默认值）、库名/服务名、用户名、密码、schema（可选）、驱动参数（SSL 模式、字符集、超时等，按类型）。Oracle 需可选择 "SID / Service Name" 两种连接方式；SQL Server 支持 `主机\实例名` 写法；DM 需填写模式名 | P0 |
+| FR-DS-02 | 新建/编辑表单按类型动态展示字段与引导：类型下拉标签不重复（ClickHouse 只显示一次“只读”）；类型下方展示横向铺满弹窗的黄色引导提示框（说明各类型端口、库名与 Schema 关系、分页兼容与过滤要点）；库名标签按类型动态显示（Oracle 随连接方式显示“服务名/SID”，DM 显示“默认模式名（Schema）”）；提供结构化常用驱动参数（SSL 模式、Oracle `SID / Service Name` 与 `12c/11g`、SQL Server `2012/2008` 与 `encrypt`、ClickHouse `secure`）并与高级选项 JSON 双向同步（默认值不写入 JSON），支持 `include_schemas/exclude_schemas` 示例一键填入；SQL Server 支持 `主机\实例名` 写法并在引导中说明需填实际 TCP 端口 | P0 |
 | FR-DS-03 | "测试连接"按钮：保存前即可测试，返回成功/失败与耗时（ms）和脱敏后的错误信息 | P0 |
 | FR-DS-04 | 密码以密文存储；编辑时密码框留空表示不修改；任何接口不返回明文或密文 | P0 |
 | FR-DS-05 | 数据源可禁用；禁用后普通用户不可见、不可查询，管理员仍可编辑 | P0 |
@@ -689,6 +690,9 @@ settings ( key TEXT PRIMARY KEY, value TEXT NOT NULL )
 | POST | `/api/me/password` | 修改自己密码 | 已登录 |
 | GET | `/api/health` | 健康检查（含版本） | 公开 |
 | GET / POST | `/api/admin/users` | 用户列表 / 创建 | admin |
+| GET | `/api/admin/users/import-template` | 下载用户批量导入 CSV 模板（UTF-8 BOM） | admin |
+| POST | `/api/admin/users/import/preview` | 批量导入预览校验（逐行返回校验错误，不写库） | admin |
+| POST | `/api/admin/users/import` | 批量导入确认（服务端二次校验 + 单事务原子写入） | admin |
 | PATCH | `/api/admin/users/{id}` | 编辑显示名 / 角色 / 启用状态（无物理删除） | admin |
 | POST | `/api/admin/users/{id}/reset-password` | 重置密码 | admin |
 | GET / POST | `/api/admin/datasources` | 数据源列表（脱敏）/ 创建 | admin |

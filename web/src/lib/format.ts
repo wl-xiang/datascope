@@ -30,6 +30,8 @@ const NUMBER_OPS: OpDef[] = [
 
 const DATE_OPS: OpDef[] = [
   { value: 'eq', label: '等于' },
+  { value: 'gte', label: '大于等于' },
+  { value: 'lte', label: '小于等于' },
   { value: 'before', label: '早于' },
   { value: 'after', label: '晚于' },
   { value: 'between', label: '区间' },
@@ -109,6 +111,13 @@ export interface CellDisplay {
   align: 'left' | 'right' | 'center'
   isNull: boolean
   mono: boolean
+}
+
+/** 单元格复制内容：取原始值（数值不带千分位，便于粘贴回表格），空值复制空串 */
+export function copyValueFor(col: Column, value: any): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  return String(value)
 }
 
 export function formatCell(col: Column, value: any): CellDisplay {
@@ -254,6 +263,9 @@ export function rowToFilter(row: FilterRow, col: Column): Filter {
     if (row.op === 'between') {
       if (v2.indexOf('T') >= 0) v2 = v2.replace('T', ' ')
       if (v2.length === 10) v2 = v2 + ' 23:59:59'
+    } else if (row.op === 'lte') {
+      // "小于等于"按当天末尾比较，避免漏掉当天 00:00 之后的数据
+      v = v.replace(/(\d{4}-\d{2}-\d{2})[ T]00:00(:00)?$/, '$1 23:59:59')
     }
   } else if (col.kind === 'date') {
     v = v.slice(0, 10)
@@ -293,6 +305,7 @@ export function actionLabel(action: string): string {
   const map: Record<string, string> = {
     login: '登录',
     'user.create': '创建用户',
+    'user.batch_import': '批量导入用户',
     'user.update': '更新用户',
     'user.reset_password': '重置密码',
     'user.change_password': '修改密码',

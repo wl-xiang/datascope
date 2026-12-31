@@ -5,12 +5,13 @@ import type { Me, SidebarState, Connection } from '../lib/types'
 import Sidebar, { CurrentTable } from '../components/Sidebar'
 import TableView from '../components/TableView'
 import ChangePasswordDialog from '../components/ChangePasswordDialog'
+import SettingsDialog from '../components/SettingsDialog'
 import { useTheme } from '../hooks/useTheme'
 import {
   Button, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, Spinner, cn,
 } from '../components/ui'
-import { Compass, PanelLeft, Sun, Moon, Monitor, Shield, LogOut, KeyRound, Database, ChevronRight, Table2, MousePointerClick, Filter, PencilLine } from 'lucide-react'
+import { Compass, PanelLeft, Sun, Moon, Monitor, Shield, LogOut, KeyRound, Database, ChevronRight, Table2, MousePointerClick, Filter, PencilLine, Settings } from 'lucide-react'
 
 function normalizeSidebar(s: any): SidebarState {
   return {
@@ -33,6 +34,7 @@ export default function Workbench({
 }) {
   const [themeMode, setThemeMode, cycleTheme] = useTheme()
   const [pwOpen, setPwOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   const dsQuery = useQuery({
     queryKey: ['datasources'],
@@ -135,13 +137,18 @@ export default function Workbench({
 
   return (
     <div className="flex h-screen flex-col overflow-hidden ds-bg" data-testid="workbench">
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+        <div className="ds-blob ds-blob-a" />
+        <div className="ds-blob ds-blob-b" />
+      </div>
       {/* top bar */}
-      <header className="ds-topbar flex h-14 shrink-0 items-center gap-2 border-b px-3">
-        <Button variant="ghost" size="icon" onClick={toggleCollapsed} title={sidebar.collapsed ? '展开侧边栏' : '收起侧边栏'} aria-label="切换侧边栏" data-testid="btn-toggle-sidebar">
+      <div className="relative z-10 shrink-0 px-3 pt-3">
+      <header className="ds-topbar relative z-20 flex h-14 shrink-0 items-center gap-2 rounded-[var(--r-shell)] border px-3 shadow-sm" data-testid="topbar">
+        <Button variant="ghost" size="icon" className="rounded-[var(--r-shell-btn)]" onClick={toggleCollapsed} title={sidebar.collapsed ? '展开侧边栏' : '收起侧边栏'} aria-label="切换侧边栏" data-testid="btn-toggle-sidebar">
           <PanelLeft className="h-4 w-4" />
         </Button>
         <div className="flex items-center gap-2 pr-1">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
+          <div className="flex h-8 w-8 items-center justify-center rounded-[var(--r-shell-logo)] bg-primary text-primary-foreground shadow-sm">
             <Compass className="h-4 w-4" />
           </div>
           <span className="hidden text-sm font-bold tracking-tight sm:inline">DataScope</span>
@@ -165,14 +172,18 @@ export default function Workbench({
         </div>
 
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" onClick={cycleTheme} title={`主题：${themeLabel}（点击切换）`} aria-label="切换主题" data-testid="btn-theme">
+          <Button variant="ghost" size="icon" className="rounded-[var(--r-shell-btn)]" onClick={cycleTheme} title={`主题：${themeLabel}（点击切换）`} aria-label="切换主题" data-testid="btn-theme">
             <ThemeIcon className="h-4 w-4" />
           </Button>
           {me.role === 'admin' && (
-            <Button variant="outline" size="sm" onClick={onOpenAdmin} data-testid="btn-admin">
+            <Button variant="outline" size="sm" className="rounded-[var(--r-shell-btn)]" onClick={onOpenAdmin} data-testid="btn-admin">
+              
               <Shield className="h-3.5 w-3.5" />管理后台
             </Button>
           )}
+          <Button variant="ghost" size="icon" className="rounded-[var(--r-shell-btn)]" onClick={() => setSettingsOpen(true)} title="界面外观设置" aria-label="界面外观设置" data-testid="btn-settings">
+            <Settings className="h-4 w-4" />
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" className="ml-1 flex items-center gap-2 rounded-full py-1 pl-1 pr-2.5 transition-colors hover:bg-accent" data-testid="user-menu">
@@ -196,9 +207,10 @@ export default function Workbench({
           </DropdownMenu>
         </div>
       </header>
+      </div>
 
       {/* body */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative z-10 flex min-h-0 flex-1 gap-3 overflow-hidden px-3 pb-3 pt-3">
         <Sidebar
           datasources={datasources}
           dsLoading={dsQuery.isLoading}
@@ -209,10 +221,9 @@ export default function Workbench({
           current={current}
           onSelectTable={selectTable}
           collapsed={sidebar.collapsed}
-          onToggleCollapsed={toggleCollapsed}
         />
 
-        <main className={cn('flex min-w-0 flex-1 flex-col overflow-hidden', current ? 'glass-panel' : '')}>
+        <main className={cn('flex min-w-0 flex-1 flex-col overflow-hidden', current ? 'glass-panel rounded-[var(--r-card)] border shadow-sm' : '')}>
           {current ? (
             <TableView
               key={`${current.dsId}|${current.schema}|${current.table}`}
@@ -256,6 +267,7 @@ export default function Workbench({
       </div>
 
       <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} onChanged={onLogout} />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   )
 }

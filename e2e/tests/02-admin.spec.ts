@@ -118,46 +118,58 @@ test.describe('管理员后台', () => {
     await expect(page.getByTestId('ds-detail')).toContainText('隐藏')
   })
 
-  test('权限矩阵：为只读用户授权并勾选可导出，保存后持久生效', async ({ page }) => {
+  test('权限管理：按用户配置数据源授权并勾选可导出，保存后持久生效', async ({ page }) => {
     await loginAdmin(page)
     await ensureUser(page, 'e2e_alice', 'Alice@5678', '爱丽丝')
     await ensureUser(page, 'e2e_bob', 'Bob@12345', '鲍勃')
     await openAdmin(page)
     await openAdminTab(page, 'perms')
-    await expect(page.getByTestId('perms-table')).toBeVisible()
+    await expect(page.getByTestId('perms-panel')).toBeVisible()
 
-    const sel = page.getByTestId('perm-select-e2e_alice-' + DS_NAME)
-    if (!(await sel.textContent())?.includes('只读')) {
-      await selectOption(page, 'perm-select-e2e_alice-' + DS_NAME, '只读')
+    // 为 alice 配置整个连接只读 + 可导出
+    await page.getByTestId('perm-config-user-e2e_alice').click()
+    await expect(page.getByTestId('perm-user-select')).toContainText('e2e_alice')
+    const aliceCard = page.getByTestId(`perm-ds-card-${DS_NAME}`)
+    if (!(await aliceCard.isVisible().catch(() => false))) {
+      await page.getByTestId('perm-add-ds-select').click()
+      await page.getByRole('option').filter({ hasText: DS_NAME }).first().click()
+      await page.getByTestId('perm-add-ds-btn').click()
     }
-    const exp = page.getByTestId('perm-export-e2e_alice-' + DS_NAME)
+    await expect(aliceCard).toBeVisible()
+    await selectOption(page, `perm-scope-type-${DS_NAME}-0`, '整个数据源连接')
+    await selectOption(page, `perm-rule-perm-${DS_NAME}-0`, '只读')
+    const exp = page.getByTestId(`perm-rule-export-${DS_NAME}-0`)
     if (!(await exp.isChecked())) await exp.click()
-    // bob 保持无权限
-    const bobSel = page.getByTestId('perm-select-e2e_bob-' + DS_NAME)
-    if ((await bobSel.textContent())?.includes('只读') || (await bobSel.textContent())?.includes('读写')) {
-      await selectOption(page, 'perm-select-e2e_bob-' + DS_NAME, '无权限')
+
+    // bob 保持无权限：若已有该数据源规则则清空
+    await page.getByTestId('perm-config-user-e2e_bob').click()
+    const bobCard = page.getByTestId(`perm-ds-card-${DS_NAME}`)
+    if (await bobCard.isVisible().catch(() => false)) {
+      const clearBtn = page.getByTestId(`perm-ds-clear-${DS_NAME}`)
+      if (await clearBtn.isVisible().catch(() => false)) await clearBtn.click()
     }
 
     const saveBtn = page.getByTestId('perms-save')
-    if (await saveBtn.isEnabled()) {
-      await saveBtn.click()
-      await expect(page.getByText(/权限已保存/)).toBeVisible()
-    }
-    await expect(sel).toContainText('只读')
-    await expect(exp).toBeChecked()
+    await expect(saveBtn).toBeEnabled()
+    await saveBtn.click()
+    await expect(page.getByText(/权限已保存/)).toBeVisible()
+    await expect(saveBtn).toBeDisabled()
 
-    // 通过接口核对持久化结果
+    // 通过接口核对持久化结果（scopes 与兼容 entries 均正确）
     const res = await page.request.get('/api/admin/permissions', { headers: { 'X-Requested-With': 'datascope' } })
     const data = (await res.json()).data
     const alice = data.users.find((u: any) => u.username === 'e2e_alice')
     const ds = data.datasources.find((d: any) => d.name === DS_NAME)
-    const entry = data.entries.find((e: any) => e.user_id === alice.id && e.datasource_id === ds.id)
-    expect(entry).toBeTruthy()
-    expect(entry.permission).toBe('read')
-    expect(entry.can_export).toBe(true)
+    const scope = (data.scopes || []).find((e: any) => e.user_id === alice.id && e.datasource_id === ds.id)
+    expect(scope).toBeTruthy()
+    expect(scope.scope_type).toBe('connection')
+    expect(scope.permission).toBe('read')
+    expect(scope.can_export).toBe(true)
+    const entry = (data.entries || []).find((e: any) => e.user_id === alice.id && e.datasource_id === ds.id)
+    expect(entry && entry.permission).toBe('read')
     const bob = data.users.find((u: any) => u.username === 'e2e_bob')
-    const bobEntry = data.entries.find((e: any) => e.user_id === bob.id && e.datasource_id === ds.id)
-    expect(!bobEntry || !bobEntry.permission).toBe(true)
+    const bobScopes = (data.scopes || []).filter((e: any) => e.user_id === bob.id && e.datasource_id === ds.id)
+    expect(bobScopes.length).toBe(0)
   })
 
   test('审计日志：可按操作类型筛选并查看详情', async ({ page }) => {

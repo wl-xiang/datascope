@@ -23,7 +23,7 @@ func (s *Server) handleGetPerms(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, "internal_error", "查询数据源失败")
 		return
 	}
-	perms, err := s.store.ListPerms(ctx)
+	perms, err := s.store.ListPermScopes(ctx)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, "internal_error", "查询权限失败")
 		return
@@ -43,14 +43,18 @@ func (s *Server) handleGetPerms(w http.ResponseWriter, r *http.Request) {
 		dsSet[d.ID] = true
 		dOut = append(dOut, map[string]any{"id": d.ID, "name": d.Name, "driver": d.Driver, "enabled": d.Enabled, "read_only": d.ReadOnly})
 	}
-	eOut := make([]map[string]any, 0)
+	scopesOut := make([]*store.PermScope, 0)
+	entries := make([]permEntry, 0)
 	for _, p := range perms {
 		if !userSet[p.UserID] || !dsSet[p.DatasourceID] {
 			continue
 		}
-		eOut = append(eOut, map[string]any{"user_id": p.UserID, "datasource_id": p.DatasourceID, "permission": p.Permission, "can_export": p.CanExport})
+		scopesOut = append(scopesOut, p)
+		if p.ScopeType == ScopeConnection {
+			entries = append(entries, permEntry{UserID: p.UserID, DatasourceID: p.DatasourceID, Permission: p.Permission, CanExport: p.CanExport})
+		}
 	}
-	writeData(w, map[string]any{"users": uOut, "datasources": dOut, "entries": eOut})
+	writeData(w, map[string]any{"users": uOut, "datasources": dOut, "entries": entries, "scopes": scopesOut})
 }
 
 type permEntry struct {
@@ -58,6 +62,12 @@ type permEntry struct {
 	DatasourceID string `json:"datasource_id"`
 	Permission   string `json:"permission"`
 	CanExport    bool   `json:"can_export"`
+}
+
+type permGrantGroup struct {
+	UserID       string            `json:"user_id"`
+	DatasourceID string            `json:"datasource_id"`
+	Scopes       []store.PermScope `json:"scopes"`
 }
 
 func permZh(p string, canExport bool) string {
@@ -76,9 +86,22 @@ func permZh(p string, canExport bool) string {
 	return base
 }
 
+func validScopeTargetName(v string) bool {
+	if v == "" || len(v) > 128 {
+		return false
+	}
+	for _, r := range v {
+		if r < 32 || r == 127 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handlePutPerms(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Entries []permEntry `json:"entries"`
+		Grants  []permGrantGroup `json:"grants"`
+		Entries []permEntry      `json:"entries"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, r, http.StatusBadRequest, "bad_request", "请求格式无效")
@@ -103,58 +126,121 @@ func (s *Server) handlePutPerms(w http.ResponseWriter, r *http.Request) {
 	for _, d := range dsList {
 		dsMap[d.ID] = d
 	}
-	existing, err := s.store.ListPerms(ctx)
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, "internal_error", "服务器内部错误")
-		return
+
+	// Merge grants + legacy entries into per-(user, ds) groups (last occurrence wins).
+	groupIdx := map[string]int{}
+	groups := make([]permGrantGroup, 0)
+	appendGroup := func(g permGrantGroup) {
+		key := g.UserID + "|" + g.DatasourceID
+		if idx, ok := groupIdx[key]; ok {
+			groups[idx] = g
+			return
+		}
+		groupIdx[key] = len(groups)
+		groups = append(groups, g)
 	}
-	oldMap := map[string]*store.Perm{}
-	for _, p := range existing {
-		oldMap[p.UserID+"|"+p.DatasourceID] = p
+	for _, g := range req.Grants {
+		appendGroup(g)
 	}
-	type change struct {
-		entry permEntry
-		user  *store.User
-		ds    *store.Datasource
-		oldP  string
-		oldCE bool
-	}
-	var changes []change
+	// Legacy entries: group all entries per (user, ds) so connection-level replacements remain atomic per group.
+	legacyGroups := map[string]permGrantGroup{}
+	legacyOrder := make([]string, 0)
 	for _, e := range req.Entries {
-		u := userMap[e.UserID]
+		key := e.UserID + "|" + e.DatasourceID
+		if _, ok := legacyGroups[key]; !ok {
+			legacyGroups[key] = permGrantGroup{UserID: e.UserID, DatasourceID: e.DatasourceID}
+			legacyOrder = append(legacyOrder, key)
+		}
+		lg := legacyGroups[key]
+		if e.Permission != "" {
+			lg.Scopes = append(lg.Scopes, store.PermScope{
+				UserID: e.UserID, DatasourceID: e.DatasourceID, ScopeType: ScopeConnection,
+				Permission: e.Permission, CanExport: e.CanExport,
+			})
+		}
+		legacyGroups[key] = lg
+	}
+	for _, k := range legacyOrder {
+		lg := legacyGroups[k]
+		appendGroup(lg)
+	}
+
+	// Validate all groups before touching DB.
+	normGroups := make([]permGrantGroup, 0, len(groups))
+	for _, g := range groups {
+		u := userMap[g.UserID]
 		if u == nil || u.Role == "admin" {
 			writeErr(w, r, http.StatusBadRequest, "validation_failed", "权限只能分配给普通用户（管理员隐含拥有全部权限）")
 			return
 		}
-		d := dsMap[e.DatasourceID]
+		d := dsMap[g.DatasourceID]
 		if d == nil {
 			writeErr(w, r, http.StatusBadRequest, "validation_failed", "数据源不存在")
 			return
 		}
-		if e.Permission != "" && e.Permission != "read" && e.Permission != "write" {
-			writeErr(w, r, http.StatusBadRequest, "validation_failed", "权限值只能是 无 / 只读 / 读写")
-			return
+		ng := permGrantGroup{UserID: g.UserID, DatasourceID: g.DatasourceID}
+		for _, sp := range g.Scopes {
+			p := strings.TrimSpace(sp.Permission)
+			if p == "" {
+				continue
+			}
+			if p != "read" && p != "write" {
+				writeErr(w, r, http.StatusBadRequest, "validation_failed", "权限值只能是 无 / 只读 / 读写")
+				return
+			}
+			st := strings.TrimSpace(sp.ScopeType)
+			if st == "" {
+				st = ScopeConnection
+			}
+			if st != ScopeConnection && st != ScopeSchema && st != ScopeTable {
+				writeErr(w, r, http.StatusBadRequest, "validation_failed", "授权范围粒度只能是 整个连接 / 指定模式 / 指定表")
+				return
+			}
+			ns := store.PermScope{
+				UserID: g.UserID, DatasourceID: g.DatasourceID, ScopeType: st,
+				SchemaName: strings.TrimSpace(sp.SchemaName), TableName: strings.TrimSpace(sp.TableName),
+				Permission: p, CanExport: sp.CanExport,
+			}
+			switch st {
+			case ScopeSchema:
+				if !validScopeTargetName(ns.SchemaName) {
+					writeErr(w, r, http.StatusBadRequest, "validation_failed", "按模式授权时模式名称不能为空且不超过 128 字符")
+					return
+				}
+				ns.TableName = ""
+			case ScopeTable:
+				if !validScopeTargetName(ns.SchemaName) || !validScopeTargetName(ns.TableName) {
+					writeErr(w, r, http.StatusBadRequest, "validation_failed", "按表授权时模式名和表名不能为空且不超过 128 字符")
+					return
+				}
+			default:
+				ns.SchemaName = ""
+				ns.TableName = ""
+			}
+			ng.Scopes = append(ng.Scopes, ns)
 		}
-		if e.Permission == "" {
-			e.CanExport = false
-		}
-		old := oldMap[e.UserID+"|"+e.DatasourceID]
-		oldP, oldCE := "", false
-		if old != nil {
-			oldP, oldCE = old.Permission, old.CanExport
-		}
-		changes = append(changes, change{entry: e, user: u, ds: d, oldP: oldP, oldCE: oldCE})
+		normGroups = append(normGroups, ng)
 	}
+
+	existing, err := s.store.ListPermScopes(ctx)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, "internal_error", "服务器内部错误")
+		return
+	}
+	oldByGroup := map[string][]*store.PermScope{}
+	for _, p := range existing {
+		oldByGroup[p.UserID+"|"+p.DatasourceID] = append(oldByGroup[p.UserID+"|"+p.DatasourceID], p)
+	}
+
 	err = s.store.WithTx(ctx, func(tx *sql.Tx) error {
-		for _, c := range changes {
-			if c.entry.Permission == "" {
-				if err := store.DeletePerm(ctx, tx, c.entry.UserID, c.entry.DatasourceID); err != nil {
-					return err
-				}
-			} else {
-				if err := store.UpsertPerm(ctx, tx, &store.Perm{UserID: c.entry.UserID, DatasourceID: c.entry.DatasourceID, Permission: c.entry.Permission, CanExport: c.entry.CanExport}); err != nil {
-					return err
-				}
+		for _, g := range normGroups {
+			ptrs := make([]*store.PermScope, 0, len(g.Scopes))
+			for i := range g.Scopes {
+				cp := g.Scopes[i]
+				ptrs = append(ptrs, &cp)
+			}
+			if err := store.ReplaceUserDatasourceScopesTx(ctx, tx, g.UserID, g.DatasourceID, ptrs); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -163,18 +249,29 @@ func (s *Server) handlePutPerms(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, "internal_error", "保存权限失败")
 		return
 	}
-	for _, c := range changes {
-		if c.oldP == c.entry.Permission && c.oldCE == c.entry.CanExport {
+	s.tableCnt.clear()
+
+	for _, g := range normGroups {
+		d := dsMap[g.DatasourceID]
+		u := userMap[g.UserID]
+		oldSum := permGroupSummary(oldByGroup[g.UserID+"|"+g.DatasourceID])
+		newPtrs := make([]*store.PermScope, 0, len(g.Scopes))
+		for i := range g.Scopes {
+			cp := g.Scopes[i]
+			newPtrs = append(newPtrs, &cp)
+		}
+		newSum := permGroupSummary(newPtrs)
+		if oldSum == newSum {
 			continue
 		}
 		s.audit(r, store.AuditLog{
-			Action: "perm.update", DatasourceID: c.ds.ID, Datasource: c.ds.Name, Status: "ok",
-			Message:   fmt.Sprintf("用户 %s 对数据源「%s」权限：%s → %s", c.user.Username, c.ds.Name, permZh(c.oldP, c.oldCE), permZh(c.entry.Permission, c.entry.CanExport)),
-			OldValue:  permZh(c.oldP, c.oldCE), NewValue: permZh(c.entry.Permission, c.entry.CanExport),
-			ColumnName: c.user.Username,
+			Action: "perm.update", DatasourceID: d.ID, Datasource: d.Name, Status: "ok",
+			Message:  fmt.Sprintf("用户 %s 对数据源「%s」授权变更：%s → %s", u.Username, d.Name, oldSum, newSum),
+			OldValue: oldSum, NewValue: newSum,
+			ColumnName: u.Username,
 		})
 	}
-	writeData(w, map[string]any{"ok": true, "updated": len(changes)})
+	writeData(w, map[string]any{"ok": true, "updated": len(normGroups)})
 }
 
 func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {

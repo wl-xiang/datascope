@@ -75,14 +75,15 @@ func (d *dmDialect) ListTables(ctx context.Context, db *sql.DB, schema string) (
 	var out []Table
 	for rows.Next() {
 		var t Table
-		var ttype, comment string
+		var ttype string
+		var comment sql.NullString
 		var cnt int
 		if err := rows.Scan(&t.Name, &ttype, &comment, &cnt); err != nil {
 			return nil, err
 		}
 		t.Schema = schema
 		t.Type = normalizeTableType(ttype)
-		t.Comment = strings.TrimSpace(comment)
+		t.Comment = strings.TrimSpace(comment.String)
 		t.Columns = cnt
 		out = append(out, t)
 	}
@@ -100,14 +101,14 @@ func (d *dmDialect) ListColumns(ctx context.Context, db *sql.DB, schema, table s
 	defer rows.Close()
 	var out []Column
 	for rows.Next() {
-		var name, dataType, nullable, def, comment string
-		var lengthS, precisionS, scaleS sql.NullString
+		var name, dataType, nullable string
+		var def, comment, lengthS, precisionS, scaleS sql.NullString
 		if err := rows.Scan(&name, &dataType, &nullable, &lengthS, &precisionS, &scaleS, &def, &comment); err != nil {
 			return nil, err
 		}
 		length, precision, scale := atoiSafe(ns(lengthS)), atoiSafe(ns(precisionS)), atoiSafe(ns(scaleS))
-		col := buildColumn(name, dataType, comment, strings.EqualFold(nullable, "Y") || strings.EqualFold(nullable, "YES"), length, precision, scale,
-			strings.Contains(strings.ToUpper(def), "IDENTITY") || strings.Contains(strings.ToLower(def), "auto_increment"), false)
+		col := buildColumn(name, dataType, comment.String, strings.EqualFold(nullable, "Y") || strings.EqualFold(nullable, "YES"), length, precision, scale,
+			strings.Contains(strings.ToUpper(def.String), "IDENTITY") || strings.Contains(strings.ToLower(def.String), "auto_increment"), false)
 		if strings.EqualFold(dataType, "DATE") && !strings.EqualFold(nullable, "DATE") {
 			col.Kind = "datetime"
 		}

@@ -319,22 +319,22 @@ func (s *Store) PurgeExpiredSessions(ctx context.Context) error {
 // ---------- Datasources ----------
 
 type Datasource struct {
-	ID         string         `json:"id"`
-	Name       string         `json:"name"`
-	Driver     string         `json:"driver"`
-	Host       string         `json:"host"`
-	Port       int            `json:"port"`
-	Database   string         `json:"database"`
-	Username   string         `json:"username"`
-	PasswordEnc []byte        `json:"-"`
-	Options    map[string]any `json:"options"`
-	ReadOnly   bool           `json:"read_only"`
-	Enabled    bool           `json:"enabled"`
-	LastTestAt *string        `json:"last_test_at"`
-	LastTestOK *bool          `json:"last_test_ok"`
-	CreatedAt  string         `json:"created_at"`
-	UpdatedAt  string         `json:"updated_at"`
-	UserCount  int            `json:"authorized_users,omitempty"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Driver      string         `json:"driver"`
+	Host        string         `json:"host"`
+	Port        int            `json:"port"`
+	Database    string         `json:"database"`
+	Username    string         `json:"username"`
+	PasswordEnc []byte         `json:"-"`
+	Options     map[string]any `json:"options"`
+	ReadOnly    bool           `json:"read_only"`
+	Enabled     bool           `json:"enabled"`
+	LastTestAt  *string        `json:"last_test_at"`
+	LastTestOK  *bool          `json:"last_test_ok"`
+	CreatedAt   string         `json:"created_at"`
+	UpdatedAt   string         `json:"updated_at"`
+	UserCount   int            `json:"authorized_users,omitempty"`
 }
 
 const dsCols = `d.id,d.name,d.driver,d.host,d.port,d.database,d.username,d.password_enc,d.options_json,d.read_only,d.enabled,d.last_test_at,d.last_test_ok,d.created_at,d.updated_at`
@@ -481,7 +481,7 @@ type Perm struct {
 }
 
 func (s *Store) ListPerms(ctx context.Context) ([]*Perm, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT user_id,datasource_id,permission,can_export,updated_at FROM datasource_perms`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT user_id,datasource_id,permission,can_export,updated_at FROM permission_scopes WHERE scope_type='connection'`)
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +502,7 @@ func (s *Store) ListPerms(ctx context.Context) ([]*Perm, error) {
 func (s *Store) GetPerm(ctx context.Context, userID, dsID string) (*Perm, error) {
 	var p Perm
 	var ce int
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id,datasource_id,permission,can_export,updated_at FROM datasource_perms WHERE user_id=? AND datasource_id=?`, userID, dsID).
+	err := s.DB.QueryRowContext(ctx, `SELECT user_id,datasource_id,permission,can_export,updated_at FROM permission_scopes WHERE user_id=? AND datasource_id=? AND scope_type='connection'`, userID, dsID).
 		Scan(&p.UserID, &p.DatasourceID, &p.Permission, &ce, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -516,14 +516,15 @@ func (s *Store) GetPerm(ctx context.Context, userID, dsID string) (*Perm, error)
 
 // UpsertPerm inserts or updates a permission row inside an existing transaction.
 func UpsertPerm(ctx context.Context, tx *sql.Tx, p *Perm) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO datasource_perms(user_id,datasource_id,permission,can_export,updated_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(user_id,datasource_id) DO UPDATE SET permission=excluded.permission, can_export=excluded.can_export, updated_at=excluded.updated_at`,
-		p.UserID, p.DatasourceID, p.Permission, boolInt(p.CanExport), Now())
+	now := Now()
+	_, err := tx.ExecContext(ctx, `INSERT INTO permission_scopes(id,user_id,datasource_id,scope_type,schema_name,table_name,permission,can_export,created_at,updated_at) VALUES(?,?,?,'connection','','',?,?,?,?)
+		ON CONFLICT(user_id,datasource_id,scope_type,schema_name,table_name) DO UPDATE SET permission=excluded.permission, can_export=excluded.can_export, updated_at=excluded.updated_at`,
+		NewID(), p.UserID, p.DatasourceID, p.Permission, boolInt(p.CanExport), now, now)
 	return err
 }
 
 func DeletePerm(ctx context.Context, tx *sql.Tx, userID, dsID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM datasource_perms WHERE user_id=? AND datasource_id=?`, userID, dsID)
+	_, err := tx.ExecContext(ctx, `DELETE FROM permission_scopes WHERE user_id=? AND datasource_id=?`, userID, dsID)
 	return err
 }
 
@@ -744,17 +745,17 @@ func (s *Store) QueryAudit(ctx context.Context, f AuditFilter) ([]*AuditLog, int
 // ---------- Table preferences ----------
 
 type TablePref struct {
-	UserID            string         `json:"-"`
-	DatasourceID      string         `json:"-"`
-	SchemaName        string         `json:"-"`
-	TableName         string         `json:"-"`
-	DefaultSortColumn string         `json:"default_sort_column"`
-	DefaultSortDir    string         `json:"default_sort_dir"`
-	ColumnsVisible    []string       `json:"columns_visible"`
-	ColumnWidths      map[string]int `json:"column_widths"`
+	UserID            string          `json:"-"`
+	DatasourceID      string          `json:"-"`
+	SchemaName        string          `json:"-"`
+	TableName         string          `json:"-"`
+	DefaultSortColumn string          `json:"default_sort_column"`
+	DefaultSortDir    string          `json:"default_sort_dir"`
+	ColumnsVisible    []string        `json:"columns_visible"`
+	ColumnWidths      map[string]int  `json:"column_widths"`
 	LastFilters       json.RawMessage `json:"last_filters"`
-	CreatedAt         string         `json:"-"`
-	UpdatedAt         string         `json:"-"`
+	CreatedAt         string          `json:"-"`
+	UpdatedAt         string          `json:"-"`
 }
 
 func (s *Store) GetPref(ctx context.Context, userID, dsID, schema, table string) (*TablePref, error) {

@@ -27,7 +27,7 @@ test.describe('数据浏览：侧边栏、表格、分页、排序、筛选、�
     await expect(page.getByTestId('cell-4-remark')).toContainText('第一行')
     // 超长文本截断，点击弹出全文查看（FR-BROWSE-13）
     await expect(page.getByTestId('cell-5-remark')).toContainText('…')
-    await page.getByTestId('cell-5-remark').locator('button').click()
+    await page.getByTestId('cell-5-remark').locator('button[title="点击查看全文"]').click()
     await expect(page.getByTestId('fulltext-dialog')).toBeVisible()
     await expect(page.getByTestId('fulltext-dialog')).toContainText('长文本内容')
     await page.keyboard.press('Escape')
@@ -85,9 +85,11 @@ test.describe('数据浏览：侧边栏、表格、分页、排序、筛选、�
     await selectOption(page, 'page-size', '50 条')
     await expect(page.locator('tr.ds-row')).toHaveCount(25)
 
-    // 列显隐并刷新后保持
+    // 列显隐：勾选后点"应用"才写入偏好，刷新后保持
     await page.getByTestId('btn-columns').click()
     await page.getByTestId('col-toggle-remark').click()
+    await expect(page.getByTestId('th-remark')).toHaveCount(0)
+    await page.getByTestId('cols-apply').click()
     await expect(page.getByTestId('th-remark')).toHaveCount(0)
     await page.waitForTimeout(300)
     await page.reload()
@@ -98,6 +100,7 @@ test.describe('数据浏览：侧边栏、表格、分页、排序、筛选、�
     await page.getByTestId('btn-columns').click()
     await page.getByTestId('col-toggle-remark').click()
     await expect(page.getByTestId('th-remark')).toBeVisible()
+    await page.getByTestId('cols-apply').click()
     await page.keyboard.press('Escape')
 
     // 默认排序：qty 降序，保存后刷新仍生效

@@ -70,3 +70,14 @@ INSERT INTO public.t_composite VALUES (1, 1, '组合一'), (1, 2, '组合二'), 
 CREATE TABLE public.t_e2e_del (id serial PRIMARY KEY, name varchar(50) NOT NULL, note text);
 INSERT INTO public.t_e2e_del (name, note) VALUES
   ('待删除一', 'note-1'), ('待删除二', 'note-2'), ('待删除三', 'note-3'), ('待删除四', 'note-4'), ('待删除五', 'note-5');
+
+-- 细粒度授权隔离测试专用第二 Schema（用于验证仅授权某 Schema/某表时绝不泄露其它 Schema 的存在）
+DROP SCHEMA IF EXISTS scope_extra CASCADE;
+CREATE SCHEMA scope_extra;
+
+CREATE TABLE scope_extra.metrics (
+  id serial PRIMARY KEY,
+  name varchar(50) NOT NULL,
+  val numeric(10,2)
+);
+INSERT INTO scope_extra.metrics (name, val) VALUES ('指标A', 10), ('指标B', 20);

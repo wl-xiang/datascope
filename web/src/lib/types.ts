@@ -15,6 +15,7 @@ export interface Connection {
   can_export: boolean
   read_only: boolean
   table_count: number
+  grant_scope?: 'connection' | 'partial' | string
 }
 
 export interface SchemaInfo {
@@ -108,6 +109,22 @@ export interface UserItem {
   last_login_at?: string | null
 }
 
+export interface UserImportRowResult {
+  row_number: number
+  username: string
+  display_name: string
+  role: string
+  ok: boolean
+  errors: string[]
+}
+
+export interface UserImportReport {
+  total: number
+  valid_count: number
+  error_count: number
+  rows: UserImportRowResult[]
+}
+
 export interface DriverInfo {
   value: string
   label: string
@@ -157,6 +174,34 @@ export interface PermEntry {
   datasource_id: string
   permission: '' | 'read' | 'write'
   can_export: boolean
+}
+
+export type ScopeType = 'connection' | 'schema' | 'table'
+
+export interface PermScope {
+  id?: string
+  user_id: string
+  datasource_id: string
+  scope_type: ScopeType
+  schema_name: string
+  table_name: string
+  permission: 'read' | 'write'
+  can_export: boolean
+  updated_at?: string
+}
+
+export interface PermScopeInput {
+  scope_type: ScopeType
+  schema_name: string
+  table_name: string
+  permission: 'read' | 'write'
+  can_export: boolean
+}
+
+export interface PermGrantGroup {
+  user_id: string
+  datasource_id: string
+  scopes: PermScopeInput[]
 }
 
 export interface AuditLog {

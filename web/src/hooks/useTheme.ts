@@ -25,12 +25,20 @@ export function useTheme(): [ThemeMode, (m: ThemeMode) => void, () => void] {
 
   useEffect(() => {
     applyTheme(mode)
-    if (mode !== 'system' || !window.matchMedia) return
+    const onExternal = (e: Event) => {
+      const m = e && (e as CustomEvent).detail && (e as CustomEvent).detail.mode
+      if (m === 'light' || m === 'dark' || m === 'system') setModeState(m)
+    }
+    window.addEventListener('ds:appearance-changed', onExternal)
+    if (mode !== 'system' || !window.matchMedia) {
+      return () => window.removeEventListener('ds:appearance-changed', onExternal)
+    }
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = () => applyTheme('system')
     if (mq.addEventListener) mq.addEventListener('change', onChange)
     else if ((mq as any).addListener) (mq as any).addListener(onChange)
     return () => {
+      window.removeEventListener('ds:appearance-changed', onExternal)
       if (mq.removeEventListener) mq.removeEventListener('change', onChange)
       else if ((mq as any).removeListener) (mq as any).removeListener(onChange)
     }

@@ -8,7 +8,8 @@ import {
 } from '../ui'
 import { toastError, toastSuccess } from '../toast'
 import { shortTime } from '../../lib/format'
-import { UserPlus, Search, KeyRound, Pencil, RefreshCw } from 'lucide-react'
+import { UserPlus, Search, KeyRound, Pencil, RefreshCw, Upload } from 'lucide-react'
+import UserImportDialog from './UserImportDialog'
 
 function validatePassword(pw: string): string | null {
   if (pw.length < 8) return '密码长度至少 8 位'
@@ -33,6 +34,7 @@ export default function UsersPanel({ me }: { me: Me }) {
 
   /* create dialog */
   const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [cUsername, setCUsername] = useState('')
   const [cDisplay, setCDisplay] = useState('')
   const [cPassword, setCPassword] = useState('')
@@ -144,6 +146,9 @@ export default function UsersPanel({ me }: { me: Me }) {
           <Button variant="outline" size="sm" onClick={() => qc.invalidateQueries({ queryKey: ['admin-users'] })}>
             <RefreshCw className="h-3.5 w-3.5" />刷新
           </Button>
+          <Button variant="outline" onClick={() => setImportOpen(true)} data-testid="user-import-btn">
+            <Upload className="h-4 w-4" />批量导入
+          </Button>
           <Button onClick={() => { resetCreate(); setCreateOpen(true) }} data-testid="user-create-btn">
             <UserPlus className="h-4 w-4" />新建用户
           </Button>
@@ -249,6 +254,16 @@ export default function UsersPanel({ me }: { me: Me }) {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* batch import dialog */}
+      <UserImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={() => {
+          qc.invalidateQueries({ queryKey: ['admin-users'] })
+          qc.invalidateQueries({ queryKey: ['perms'] })
+        }}
+      />
 
       {/* edit dialog */}
       <Dialog open={!!editUser} onOpenChange={(v) => { if (!v) setEditUser(null) }}>

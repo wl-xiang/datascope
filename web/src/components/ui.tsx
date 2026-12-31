@@ -10,10 +10,13 @@ import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import * as SwitchPrimitive from '@radix-ui/react-switch'
 import * as SeparatorPrimitive from '@radix-ui/react-separator'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { Check, ChevronDown, X, Loader2 } from 'lucide-react'
+import { Check, ChevronDown, X, Loader2, Eye, EyeOff } from 'lucide-react'
+import { clsx } from 'clsx'
+import { twMerge } from 'tailwind-merge'
+import { registerOpenPopup } from '../lib/escapeManager'
 
 export function cn(...inputs: any[]): string {
-  return inputs.filter(Boolean).join(' ')
+  return twMerge(clsx(inputs))
 }
 
 /* ---------- Button ---------- */
@@ -61,6 +64,34 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     />
   )
 })
+
+export interface PasswordInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  toggleTestId?: string
+  containerClassName?: string
+}
+
+export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
+  function PasswordInput({ className, toggleTestId, containerClassName, disabled, ...props }, ref) {
+    const [visible, setVisible] = React.useState(false)
+    return (
+      <div className={cn('relative w-full', containerClassName)}>
+        <Input ref={ref} type={visible ? 'text' : 'password'} disabled={disabled} className={cn('pr-9', className)} {...props} />
+        <button
+          type="button"
+          className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => setVisible((v) => !v)}
+          disabled={disabled}
+          tabIndex={-1}
+          aria-label={visible ? '隐藏密码' : '显示密码'}
+          title={visible ? '隐藏密码' : '显示密码'}
+          data-testid={toggleTestId || 'password-toggle'}
+        >
+          {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        </button>
+      </div>
+    )
+  },
+)
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...props }, ref) {
   return (
@@ -175,7 +206,24 @@ export const Switch = React.forwardRef<React.ElementRef<typeof SwitchPrimitive.R
 )
 
 /* ---------- Select ---------- */
-export const Select = SelectPrimitive.Root
+export function Select(props: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Root>) {
+  const { open: controlledOpen, defaultOpen, onOpenChange, ...rest } = props
+  const [innerOpen, setInnerOpen] = React.useState<boolean>(defaultOpen ?? false)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : innerOpen
+  const id = React.useId()
+  const onOpenChangeRef = React.useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const handleOpenChange = React.useCallback((next: boolean) => {
+    setInnerOpen(next)
+    if (onOpenChangeRef.current) onOpenChangeRef.current(next)
+  }, [])
+  React.useEffect(() => {
+    if (!open) return
+    return registerOpenPopup('select:' + id, () => handleOpenChange(false))
+  }, [open, id, handleOpenChange])
+  return <SelectPrimitive.Root {...rest} open={open} onOpenChange={handleOpenChange} />
+}
 export const SelectGroup = SelectPrimitive.Group
 export const SelectValue = SelectPrimitive.Value
 
@@ -207,7 +255,7 @@ export const SelectContent = React.forwardRef<React.ElementRef<typeof SelectPrim
           ref={ref}
           position={position}
           className={cn(
-            'ds-popover relative z-[70] max-h-[320px] min-w-[8rem] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg',
+            'ds-float relative z-[70] max-h-[320px] min-w-[8rem] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg',
             position === 'popper' && 'data-[side=bottom]:translate-y-1',
             className,
           )}
@@ -226,7 +274,7 @@ export const SelectItem = React.forwardRef<React.ElementRef<typeof SelectPrimiti
       <SelectPrimitive.Item
         ref={ref}
         className={cn(
-          'relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-2 pr-7 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+          'relative flex w-full cursor-default select-none items-center rounded-[var(--r-menu-item)] py-1.5 pl-2 pr-7 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
           className,
         )}
         {...props}
@@ -243,30 +291,39 @@ export const SelectItem = React.forwardRef<React.ElementRef<typeof SelectPrimiti
 )
 
 /* ---------- Dialog ---------- */
+function assignRef<T>(ref: React.ForwardedRef<T>, value: T | null) {
+  if (typeof ref === 'function') ref(value)
+  else if (ref) (ref as React.MutableRefObject<T | null>).current = value
+}
+
 export const Dialog = DialogPrimitive.Root
 export const DialogTrigger = DialogPrimitive.Trigger
 export const DialogClose = DialogPrimitive.Close
 
 export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Content>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>>(
   function DialogContent({ className, children, ...props }, ref) {
+    const innerRef = React.useRef<HTMLDivElement | null>(null)
+    const closeBtnRef = React.useRef<HTMLButtonElement>(null)
     return (
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ds-overlay fixed inset-0 z-40 bg-black/45" />
-        <DialogPrimitive.Content
-          ref={ref}
-          className={cn(
-            'glass ds-popover fixed left-1/2 top-1/2 z-50 grid w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg p-6 focus:outline-none',
-            className,
-          )}
-          {...props}
-        >
-          {children}
-          <DialogPrimitive.Description className="sr-only">对话框</DialogPrimitive.Description>
-          <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm p-1 text-muted-foreground opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
-            <X className="h-4 w-4" />
-            <span className="sr-only">关闭</span>
-          </DialogPrimitive.Close>
-        </DialogPrimitive.Content>
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4">
+          <DialogPrimitive.Content
+            ref={(el) => { innerRef.current = el; assignRef(ref, el) }}
+            className={cn(
+              'ds-modal pointer-events-auto relative grid max-h-[calc(100vh-2rem)] w-full max-w-lg gap-4 overflow-y-auto rounded-[var(--r-dialog)] border p-6 focus:outline-none',
+              className,
+            )}
+            {...props}
+          >
+            {children}
+            <DialogPrimitive.Description className="sr-only">对话框</DialogPrimitive.Description>
+            <DialogPrimitive.Close ref={closeBtnRef} data-dialog-close="true" className="absolute right-4 top-4 rounded-md p-1 text-muted-foreground opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
+              <X className="h-4 w-4" />
+              <span className="sr-only">关闭</span>
+            </DialogPrimitive.Close>
+          </DialogPrimitive.Content>
+        </div>
       </DialogPrimitive.Portal>
     )
   },
@@ -298,13 +355,15 @@ export const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { widthClass?: string }
 >(function SheetContent({ className, children, widthClass, ...props }, ref) {
+  const innerRef = React.useRef<HTMLDivElement | null>(null)
+  const closeBtnRef = React.useRef<HTMLButtonElement>(null)
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="ds-overlay fixed inset-0 z-40 bg-black/40" />
       <DialogPrimitive.Content
-        ref={ref}
+        ref={(el) => { innerRef.current = el; assignRef(ref, el) }}
         className={cn(
-          'glass fixed right-0 top-0 z-50 flex h-full w-full flex-col gap-4 overflow-y-auto rounded-l-2xl border-l p-6 focus:outline-none animate-slide-left',
+          'ds-sheet fixed right-0 top-0 z-50 flex h-full w-full flex-col gap-4 overflow-y-auto rounded-l-[var(--r-dialog)] border-l p-6 text-popover-foreground shadow-2xl focus:outline-none animate-slide-left',
           widthClass || 'max-w-[760px]',
           className,
         )}
@@ -312,7 +371,7 @@ export const SheetContent = React.forwardRef<
       >
         {children}
         <DialogPrimitive.Description className="sr-only">抽屉面板</DialogPrimitive.Description>
-        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm p-1 text-muted-foreground opacity-70 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
+        <DialogPrimitive.Close ref={closeBtnRef} data-dialog-close="true" className="absolute right-4 top-4 rounded-sm p-1 text-muted-foreground opacity-70 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
           <X className="h-4 w-4" />
           <span className="sr-only">关闭</span>
         </DialogPrimitive.Close>
@@ -337,24 +396,35 @@ export const SheetDescription = React.forwardRef<React.ElementRef<typeof DialogP
 /* ---------- AlertDialog ---------- */
 export const AlertDialog = AlertDialogPrimitive.Root
 export const AlertDialogTrigger = AlertDialogPrimitive.Trigger
-export const AlertDialogCancel = AlertDialogPrimitive.Cancel
+export const AlertDialogCancel = React.forwardRef<React.ElementRef<typeof AlertDialogPrimitive.Cancel>, React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Cancel>>(
+  function AlertDialogCancel({ className, ...props }, ref) {
+    return <AlertDialogPrimitive.Cancel ref={ref} className={cn('ds-alert-cancel', className)} {...props} />
+  },
+)
 export const AlertDialogAction = AlertDialogPrimitive.Action
 
 export const AlertDialogContent = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
 >(function AlertDialogContent({ className, children, ...props }, ref) {
+  const innerRef = React.useRef<HTMLDivElement | null>(null)
   return (
     <AlertDialogPrimitive.Portal>
       <AlertDialogPrimitive.Overlay className="ds-overlay fixed inset-0 z-40 bg-black/45" />
-      <AlertDialogPrimitive.Content
-        ref={ref}
-        className={cn('glass ds-popover fixed left-1/2 top-1/2 z-50 grid w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg p-6 focus:outline-none', className)}
-        {...props}
-      >
-        {children}
-        <AlertDialogPrimitive.Description className="sr-only">确认操作</AlertDialogPrimitive.Description>
-      </AlertDialogPrimitive.Content>
+      <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4">
+        <AlertDialogPrimitive.Content
+          ref={(el) => { innerRef.current = el; assignRef(ref, el) }}
+          className={cn(
+            'ds-modal pointer-events-auto relative grid max-h-[calc(100vh-2rem)] w-full max-w-md gap-4 overflow-y-auto rounded-[var(--r-dialog)] border p-6 focus:outline-none',
+            className,
+          )}
+          {...props}
+        >
+          {children}
+          <AlertDialogPrimitive.Description className="sr-only">确认操作</AlertDialogPrimitive.Description>
+          <AlertDialogPrimitive.Cancel className="ds-alert-hidden-cancel sr-only" tabIndex={-1} aria-hidden="true" />
+        </AlertDialogPrimitive.Content>
+      </div>
     </AlertDialogPrimitive.Portal>
   )
 })
@@ -377,7 +447,24 @@ export const AlertDialogDescription = React.forwardRef<
 })
 
 /* ---------- DropdownMenu ---------- */
-export const DropdownMenu = DropdownMenuPrimitive.Root
+export function DropdownMenu(props: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>) {
+  const { open: controlledOpen, defaultOpen, onOpenChange, ...rest } = props
+  const [innerOpen, setInnerOpen] = React.useState<boolean>(defaultOpen ?? false)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : innerOpen
+  const id = React.useId()
+  const onOpenChangeRef = React.useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const handleOpenChange = React.useCallback((next: boolean) => {
+    setInnerOpen(next)
+    if (onOpenChangeRef.current) onOpenChangeRef.current(next)
+  }, [])
+  React.useEffect(() => {
+    if (!open) return
+    return registerOpenPopup('menu:' + id, () => handleOpenChange(false))
+  }, [open, id, handleOpenChange])
+  return <DropdownMenuPrimitive.Root {...rest} open={open} onOpenChange={handleOpenChange} />
+}
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 export const DropdownMenuGroup = DropdownMenuPrimitive.Group
 export const DropdownMenuLabel = DropdownMenuPrimitive.Label
@@ -392,7 +479,7 @@ export const DropdownMenuContent = React.forwardRef<
       <DropdownMenuPrimitive.Content
         ref={ref}
         sideOffset={sideOffset}
-        className={cn('ds-popover z-[70] min-w-[10rem] overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg', className)}
+        className={cn('ds-float z-[70] min-w-[10rem] overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg', className)}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
@@ -406,7 +493,7 @@ export const DropdownMenuItem = React.forwardRef<
   return (
     <DropdownMenuPrimitive.Item
       ref={ref}
-      className={cn('relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50', className)}
+      className={cn('relative flex cursor-default select-none items-center gap-2 rounded-[var(--r-menu-item)] px-2 py-1.5 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50', className)}
       {...props}
     />
   )
@@ -428,7 +515,7 @@ export const PopoverContent = React.forwardRef<
         ref={ref}
         align={align}
         sideOffset={sideOffset}
-        className={cn('ds-popover z-[70] w-72 rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-lg outline-none', className)}
+        className={cn('ds-float z-[70] w-72 rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-lg outline-none', className)}
         {...props}
       />
     </PopoverPrimitive.Portal>
@@ -439,7 +526,7 @@ export const PopoverContent = React.forwardRef<
 export const Tabs = TabsPrimitive.Root
 export const TabsList = React.forwardRef<React.ElementRef<typeof TabsPrimitive.List>, React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>>(
   function TabsList({ className, ...props }, ref) {
-    return <TabsPrimitive.List ref={ref} className={cn('inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground', className)} {...props} />
+    return <TabsPrimitive.List ref={ref} className={cn('inline-flex h-10 items-center justify-center gap-1 rounded-[var(--r-tabs-list)] bg-muted p-1 text-muted-foreground', className)} {...props} />
   },
 )
 export const TabsTrigger = React.forwardRef<React.ElementRef<typeof TabsPrimitive.Trigger>, React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>>(
@@ -448,7 +535,7 @@ export const TabsTrigger = React.forwardRef<React.ElementRef<typeof TabsPrimitiv
       <TabsPrimitive.Trigger
         ref={ref}
         className={cn(
-          'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm',
+          'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-tabs-trigger)] px-3 py-1.5 text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm',
           className,
         )}
         {...props}

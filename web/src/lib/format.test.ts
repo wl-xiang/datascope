@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Column } from './types'
 import {
   actionLabel,
+  copyValueFor,
   displayFilterChip,
   filterToRow,
   formatCell,
@@ -40,6 +41,11 @@ describe('format helpers', () => {
     expect(opsForKind('bool').map((o) => o.value)).toEqual(['eq', 'is_null', 'not_null'])
     expect(opsForKind('binary')).toEqual([])
     expect(opsForKind('datetime')).toEqual(opsForKind('date'))
+    // 日期列补齐 >= / <= 比较符
+    expect(opsForKind('date').map((o) => o.value)).toContain('gte')
+    expect(opsForKind('date').map((o) => o.value)).toContain('lte')
+    expect(opLabel('gte')).toBe('大于等于')
+    expect(opLabel('lte')).toBe('小于等于')
     expect(opLabel('between')).toBe('区间')
     expect(opLabel('not_contains')).toBe('不包含')
     expect(opLabel('unknown_op')).toBe('unknown_op')
@@ -154,5 +160,31 @@ describe('filter validation and conversion', () => {
     expect(actionLabel('data.update')).toBe('修改数据')
     expect(actionLabel('datasource.create')).toBe('创建数据源')
     expect(actionLabel('custom.action')).toBe('custom.action')
+  })
+
+  it('copyValueFor 复制原始值（数值不带千分位、空值为空串）', () => {
+    expect(copyValueFor(intCol, 1234.5)).toBe('1234.5')
+    expect(copyValueFor(strCol, '已付款')).toBe('已付款')
+    expect(copyValueFor(boolCol, true)).toBe('true')
+    expect(copyValueFor(boolCol, false)).toBe('false')
+    expect(copyValueFor(strCol, null)).toBe('')
+    expect(copyValueFor(strCol, undefined)).toBe('')
+    // 展示文本带千分位，复制值不带
+    expect(formatCell(intCol, 1234567).text).toContain(',')
+    expect(copyValueFor(intCol, 1234567)).toBe('1234567')
+  })
+
+  it('日期时间的“小于等于”取当天末尾，避免漏掉当天数据', () => {
+    const dtCol = col({ name: 'ts', kind: 'datetime', data_type: 'timestamp' })
+    expect(rowToFilter({ column: 'ts', op: 'lte', value: '2024-01-01 00:00', value2: '' }, dtCol)).toEqual({
+      column: 'ts', op: 'lte', value: '2024-01-01 23:59:59',
+    })
+    expect(rowToFilter({ column: 'ts', op: 'gte', value: '2024-01-01 00:00', value2: '' }, dtCol)).toEqual({
+      column: 'ts', op: 'gte', value: '2024-01-01 00:00',
+    })
+    // date 类型不需要补时间
+    expect(rowToFilter({ column: 'created_at', op: 'lte', value: '2024-01-01', value2: '' }, dateCol)).toEqual({
+      column: 'created_at', op: 'lte', value: '2024-01-01',
+    })
   })
 })

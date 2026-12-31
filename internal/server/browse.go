@@ -69,6 +69,9 @@ func (s *Server) loadLabelMap(ctx context.Context, dsID string) (map[string]stri
 
 // checkSchemaAllowed ensures schema is in the filtered schema list for this datasource.
 func (s *Server) checkSchemaAllowed(ctx context.Context, a *access, schema string) error {
+	if !a.isAdmin && (a.scopes == nil || !a.scopes.CanAccessSchema(schema)) {
+		return errSchemaNotFound
+	}
 	schemas, err := a.dialect.ListSchemas(ctx, a.db)
 	if err != nil {
 		return err
@@ -85,6 +88,17 @@ var errSchemaNotFound = fmt.Errorf("schema not found")
 
 // loadTableMeta loads column metadata, primary key, labels and sensitive-column overlay.
 func (s *Server) loadTableMeta(ctx context.Context, a *access, schema, table string) (*tableMeta, *apiErr) {
+	if !a.isAdmin {
+		if a.scopes == nil {
+			return nil, &apiErr{http.StatusNotFound, "datasource_not_found", "该连接不存在或无权访问", nil}
+		}
+		perm, canExport, ok := a.scopes.TablePermission(schema, table)
+		if !ok {
+			return nil, &apiErr{http.StatusNotFound, "table_not_found", "表不存在或未开放访问，请刷新后重试", nil}
+		}
+		a.perm = perm
+		a.canExport = canExport
+	}
 	if err := s.checkSchemaAllowed(ctx, a, schema); err != nil {
 		if err == errSchemaNotFound {
 			return nil, &apiErr{http.StatusNotFound, "schema_not_found", "模式不存在或未开放访问，请刷新后重试", nil}
@@ -179,6 +193,18 @@ func (s *Server) handleListDatasources(w http.ResponseWriter, r *http.Request) {
 	for _, d := range list {
 		count := 0
 		key := d.ID + "|" + d.UpdatedAt
+		scopeFilter := func(sc string, tb string) bool { return true }
+		if userFrom(r).Role != "admin" && d.Scopes != nil {
+			key += "|u:" + userFrom(r).ID + "|" + d.Scopes.fingerprint()
+			set := d.Scopes
+			scopeFilter = func(sc, tb string) bool {
+				if !set.CanAccessSchema(sc) {
+					return false
+				}
+				_, _, ok := set.TablePermission(sc, tb)
+				return ok
+			}
+		}
 		if n, ok := s.tableCnt.get(key); ok {
 			count = n
 		} else if cc, err := s.cfgForDS(d.Datasource); err == nil {
@@ -186,8 +212,15 @@ func (s *Server) handleListDatasources(w http.ResponseWriter, r *http.Request) {
 				qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				if schemas, err := dl.ListSchemas(qctx, db); err == nil {
 					for _, sc := range dbx.FilterSchemas(dl.Caps(), schemas, d.Options) {
+						if userFrom(r).Role != "admin" && d.Scopes != nil && !d.Scopes.CanAccessSchema(sc.Name) {
+							continue
+						}
 						if tables, err := dl.ListTables(qctx, db, sc.Name); err == nil {
-							count += len(tables)
+							for _, t := range tables {
+								if scopeFilter(sc.Name, t.Name) {
+									count++
+								}
+							}
 						}
 					}
 					s.tableCnt.set(key, count)
@@ -195,9 +228,13 @@ func (s *Server) handleListDatasources(w http.ResponseWriter, r *http.Request) {
 				cancel()
 			}
 		}
+		grantScope := "connection"
+		if userFrom(r).Role != "admin" && (d.Scopes == nil || !d.Scopes.HasConnectionScope()) {
+			grantScope = "partial"
+		}
 		out = append(out, map[string]any{
 			"id": d.ID, "name": d.Name, "permission": d.Perm, "can_export": d.CanExport,
-			"read_only": d.ReadOnly, "table_count": count,
+			"read_only": d.ReadOnly, "table_count": count, "grant_scope": grantScope,
 		})
 	}
 	writeData(w, map[string]any{"items": out})
@@ -205,7 +242,14 @@ func (s *Server) handleListDatasources(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) resolveData(w http.ResponseWriter, r *http.Request, needWrite, needExport bool) (*access, bool) {
 	dsID := pathParam(r, "id")
-	a, ae := s.resolveAccess(r, dsID, needWrite, needExport)
+	schema, table := pathParam(r, "schema"), pathParam(r, "table")
+	var a *access
+	var ae *apiErr
+	if schema != "" && table != "" {
+		a, ae = s.resolveTableAccess(r, dsID, schema, table, needWrite, needExport)
+	} else {
+		a, ae = s.resolveAccess(r, dsID, needWrite, needExport)
+	}
 	if ae != nil {
 		writeAPIErr(w, r, ae)
 		return nil, false
@@ -226,6 +270,9 @@ func (s *Server) handleSchemas(w http.ResponseWriter, r *http.Request) {
 	filtered := dbx.FilterSchemas(a.dialect.Caps(), schemas, a.ds.Options)
 	out := make([]map[string]any, 0, len(filtered))
 	for _, sc := range filtered {
+		if !a.isAdmin && (a.scopes == nil || !a.scopes.CanAccessSchema(sc.Name)) {
+			continue
+		}
 		out = append(out, map[string]any{"name": sc.Name, "display_name": displayName("", sc.Comment, sc.Name)})
 	}
 	writeData(w, map[string]any{"items": out})
@@ -263,6 +310,14 @@ func (s *Server) handleTables(w http.ResponseWriter, r *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	out := make([]map[string]any, 0, len(tables))
 	for _, t := range tables {
+		if !a.isAdmin {
+			if a.scopes == nil {
+				continue
+			}
+			if _, _, ok := a.scopes.TablePermission(schema, t.Name); !ok {
+				continue
+			}
+		}
 		if q != "" {
 			label := labels[labelKey(schema, t.Name, "")]
 			dn := displayName(label, t.Comment, t.Name)
@@ -297,7 +352,7 @@ func (s *Server) handleColumns(w http.ResponseWriter, r *http.Request) {
 	}
 	writeData(w, map[string]any{
 		"items": meta.Columns, "primary_key": meta.PK, "editable": meta.Editable,
-		"table_display_name": displayName(meta.TableLabel, "", table),
+		"can_export": a.canExport, "table_display_name": displayName(meta.TableLabel, "", table),
 	})
 }
 
@@ -406,16 +461,16 @@ type queryRequest struct {
 }
 
 type queryPlan struct {
-	meta          *tableMeta
-	filters       []dbx.Filter // converted
-	rawFilters    []dbx.Filter // as sent (for last_filters storage)
-	sorts         []dbx.Sort
-	page          int
-	pageSize      int
-	limit         int
-	offset        int
-	warnings      []string
-	defaultSort   bool
+	meta           *tableMeta
+	filters        []dbx.Filter // converted
+	rawFilters     []dbx.Filter // as sent (for last_filters storage)
+	sorts          []dbx.Sort
+	page           int
+	pageSize       int
+	limit          int
+	offset         int
+	warnings       []string
+	defaultSort    bool
 	defaultSortBad bool
 }
 

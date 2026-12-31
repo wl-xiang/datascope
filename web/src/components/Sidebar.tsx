@@ -120,7 +120,7 @@ function ConnectionNode({
         onClick={toggleConn}
         data-testid={`conn-item-${ds.name}`}
         className={cn(
-          'flex w-full items-center gap-1.5 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-accent',
+          'flex w-full items-center gap-1.5 rounded-[var(--r-shell-item)] px-2 py-2 text-left text-sm transition-colors hover:bg-accent',
           state.current_ds === ds.id ? 'bg-accent/60' : '',
         )}
       >
@@ -176,7 +176,7 @@ function ConnectionNode({
 }
 
 export default function Sidebar({
-  datasources, dsLoading, dsError, onRefreshDs, state, onChange, current, onSelectTable, collapsed, onToggleCollapsed,
+  datasources, dsLoading, dsError, onRefreshDs, state, onChange, current, onSelectTable, collapsed,
 }: {
   datasources: Connection[]
   dsLoading: boolean
@@ -187,19 +187,11 @@ export default function Sidebar({
   current: CurrentTable | null
   onSelectTable: (dsId: string, schema: string, table: string) => void
   collapsed: boolean
-  onToggleCollapsed: () => void
+  onToggleCollapsed?: () => void
 }) {
-  if (collapsed) {
-    return (
-      <aside className="hidden md:flex w-12 shrink-0 flex-col items-center gap-2 border-r bg-card/45 py-3">
-        <button type="button" onClick={onToggleCollapsed} className="rounded-md p-2 hover:bg-accent" title="展开侧边栏" aria-label="展开侧边栏">
-          <Database className="h-4 w-4 text-primary" />
-        </button>
-      </aside>
-    )
-  }
+  if (collapsed) return null
   return (
-    <aside className="flex w-[288px] shrink-0 flex-col border-r bg-card/45 ds-sidebar" data-testid="sidebar">
+    <aside className="ds-topbar flex w-[288px] shrink-0 flex-col overflow-hidden rounded-[var(--r-shell)] border shadow-sm ds-sidebar" data-testid="sidebar">
       <div className="flex items-center justify-between px-3 pb-2 pt-3">
         <span className="text-xs font-semibold tracking-wide text-muted-foreground">数据连接</span>
         <button
@@ -220,7 +212,7 @@ export default function Sidebar({
           <div className="px-2 py-3 text-xs text-destructive">加载失败：{dsError?.message || '未知错误'}</div>
         )}
         {!dsLoading && !dsError && datasources.length === 0 && (
-          <div className="rounded-lg border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">
+          <div className="rounded-[var(--r-shell-item)] border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">
             <Lock className="mx-auto mb-1.5 h-4 w-4 opacity-60" />
             暂无可访问的数据源
             <div className="mt-1">请联系管理员分配权限</div>
@@ -232,7 +224,7 @@ export default function Sidebar({
       </div>
       <div className="flex items-center justify-between border-t px-3 py-2 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1"><Eye className="h-3 w-3" />共 {datasources.length} 个连接</span>
-        <button type="button" onClick={onToggleCollapsed} className="rounded px-1.5 py-0.5 hover:bg-accent">收起侧栏</button>
+        <span className="text-[10px] text-muted-foreground/80">顶栏左上角切换显示</span>
       </div>
     </aside>
   )

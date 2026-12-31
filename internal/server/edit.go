@@ -251,6 +251,9 @@ func (s *Server) handleEditRows(w http.ResponseWriter, r *http.Request) {
 			_ = tx.Rollback()
 			slog.Error("update exec failed", "module", "edit", "error", errmap.Sanitize(err.Error()))
 			mapped := errmap.Map(err, s.cfg.QueryTimeoutSeconds)
+			if mapped.Code == "query_failed" {
+				mapped.Message = "数据库更新失败，请检查字段类型、精度或约束条件"
+			}
 			msg := fmt.Sprintf("第 %d 项修改失败：%s", i+1, mapped.Message)
 			for j := range results {
 				if results[j].Status == "ok" {
@@ -284,6 +287,9 @@ func (s *Server) handleEditRows(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Error("delete exec failed", "module", "edit", "error", errmap.Sanitize(err.Error()))
 			mapped := errmap.Map(err, s.cfg.QueryTimeoutSeconds)
+			if mapped.Code == "query_failed" {
+				mapped.Message = "数据库删除失败，请检查关联约束或数据状态"
+			}
 			msg := fmt.Sprintf("第 %d 项删除失败：%s", i+1, mapped.Message)
 			_ = tx.Rollback()
 			for j := range results {

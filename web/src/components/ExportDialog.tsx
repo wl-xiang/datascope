@@ -62,7 +62,7 @@ export default function ExportDialog({
           <Alert variant="warning">当前账号没有该数据源的导出权限，请联系管理员开通。</Alert>
         )}
         {error && <Alert variant="destructive">{error}</Alert>}
-        <label className="flex cursor-pointer items-start gap-2 rounded-md border bg-card/60 p-3 text-sm">
+        <label className="flex cursor-pointer items-start gap-2 rounded-[var(--r-dialog-ctrl)] border bg-card/60 p-3 text-sm">
           <input
             type="checkbox"
             className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"

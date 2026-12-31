@@ -95,6 +95,21 @@
 
 :root {
   --radius: 12px;
+  --r-shell: 16px;
+  --r-dialog: 16px;
+  --r-card: 12px;
+  --r-shell-btn: 8px;
+  --r-shell-logo: 8px;
+  --r-shell-item: 8px;
+  --r-dialog-card: 9.67px;
+  --r-dialog-subitem: 5.23px;
+  --r-dialog-ctrl: 8px;
+  --r-card-inset: 7.33px;
+  --r-card-inset2: 8px;
+  --r-tabs-list: 12px;
+  --r-tabs-trigger: 8px;
+  --r-menu-item: 7px;
+  --r-filter-empty: 6px;
   --background: 220 33% 97%;
   --foreground: 224 30% 12%;
   --card: 0 0% 100%;
@@ -244,21 +259,40 @@
     opacity: 1;
   }
 }
-@keyframes ds-scale-in {
+/* Modal animation only scales & fades inside a non-transform flex centering wrapper.
+   Never overrides positioning transforms, never animates on a backdrop-filter element. */
+@keyframes ds-modal-in {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.98);
+    transform: scale(0.975);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
   }
 }
 .ds-overlay[data-state='open'] {
-  animation: ds-fade-in 160ms ease-out;
+  animation: ds-fade-in 140ms ease-out;
 }
-.ds-popover[data-state='open'] {
-  animation: ds-scale-in 160ms ease-out;
+.ds-modal {
+  background-color: hsl(var(--popover) / 0.98);
+  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.24), 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+.dark .ds-modal {
+  background-color: hsl(var(--popover) / 0.98);
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+.ds-modal[data-state='open'] {
+  animation: ds-modal-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ds-sheet {
+  background-color: hsl(var(--popover) / 0.98);
+}
+.ds-float[data-state='open'] {
+  animation: ds-fade-in 120ms ease-out;
+}
+.ds-no-decor .ds-blob {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

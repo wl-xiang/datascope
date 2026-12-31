@@ -10,7 +10,7 @@ import { actionLabel, formatAuditTime } from '../../lib/format'
 import { ChevronLeft, ChevronRight, RefreshCw, Search, RotateCcw } from 'lucide-react'
 
 const ACTIONS = [
-  'login', 'user.create', 'user.update', 'user.reset_password', 'user.change_password',
+  'login', 'user.create', 'user.batch_import', 'user.update', 'user.reset_password', 'user.change_password',
   'datasource.create', 'datasource.update', 'datasource.delete', 'datasource.test',
   'datasource.labels_update', 'datasource.rule_add', 'datasource.rule_delete',
   'perm.update', 'data.update', 'data.delete', 'export',
@@ -228,15 +228,15 @@ export default function AuditPanel() {
               ))}
               <div className="sm:col-span-2">
                 <div className="mb-1 text-[11px] text-muted-foreground">原值</div>
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/60 p-2 font-mono text-[11px]">{detail.old_value || '（空）'}</pre>
+                <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-[var(--r-dialog-ctrl)] bg-muted/60 p-2 font-mono text-[11px]">{detail.old_value || '（空）'}</pre>
               </div>
               <div className="sm:col-span-2">
                 <div className="mb-1 text-[11px] text-muted-foreground">新值</div>
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/60 p-2 font-mono text-[11px]">{detail.new_value || '（空）'}</pre>
+                <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-[var(--r-dialog-ctrl)] bg-muted/60 p-2 font-mono text-[11px]">{detail.new_value || '（空）'}</pre>
               </div>
               <div className="sm:col-span-2">
                 <div className="mb-1 text-[11px] text-muted-foreground">详细描述</div>
-                <div className="whitespace-pre-wrap break-all rounded-md bg-muted/60 p-2 text-xs">{detail.message || '（无）'}</div>
+                <div className="whitespace-pre-wrap break-all rounded-[var(--r-dialog-ctrl)] bg-muted/60 p-2 text-xs">{detail.message || '（无）'}</div>
               </div>
             </div>
           )}

@@ -7,11 +7,13 @@ import {
   AlertDialogCancel, AlertDialogAction,
   Alert, Badge, Button, Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
   Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Spinner, Tabs, TabsList, TabsTrigger, TabsContent,
-  Table, THead, TBody, TR, TH, TD, Textarea, cn,
-} from '../ui'
+  Table, THead, TBody, TR, TH, TD, Textarea, cn, PasswordInput,} from '../ui'
 import { toastError, toastSuccess } from '../toast'
 import { shortTime } from '../../lib/format'
-import { Database, Plus, RefreshCw, Server, Pencil, Trash2, PlugZap, Save, X, ShieldAlert, Tag, Info } from 'lucide-react'
+import { Database, Plus, RefreshCw, Server, Pencil, Trash2, PlugZap, Save, X, ShieldAlert, Tag, Info, AlertTriangle } from 'lucide-react'
+import {
+  applyOptionChange, driverDisplayLabel, getDriverGuide, getOptionBool, getSelectOptionValue, mergeJsonExample, parseOptionsText,
+} from '../../lib/driverGuide'
 
 /* =================== Labels Panel =================== */
 function LabelsPanel({ dsId }: { dsId: string }) {
@@ -333,6 +335,7 @@ function DSFormDialog({
   function changeDriver(v: string) {
     setDriver(v)
     setTestResult(null)
+    setError('')
     const di = drivers.filter((d) => d.value === v)[0]
     if (di) {
       const oldDi = drivers.filter((d) => d.value === driver)[0]
@@ -340,6 +343,24 @@ function DSFormDialog({
         setPort(String(di.default_port))
       }
     }
+    if (getDriverGuide(v).forceReadOnly) setReadOnly(true)
+  }
+
+  const parsedOpts = parseOptionsText(optionsText)
+  const currentOpts = parsedOpts.value
+  const guide = getDriverGuide(driver, currentOpts)
+
+  function updateOption(key: string, value: any, def: any) {
+    const next = applyOptionChange(optionsText, key, value, def)
+    if (next !== null) {
+      setOptionsText(next)
+      setTestResult(null)
+    }
+  }
+
+  function insertJsonExample() {
+    const next = mergeJsonExample(optionsText, guide.jsonExample)
+    if (next !== null) setOptionsText(next)
   }
 
   function parseOptions(): { ok: boolean; value?: Record<string, any>; err?: string } {
@@ -366,7 +387,7 @@ function DSFormDialog({
     if (!opt.ok) return { ok: false, err: opt.err }
     const data: any = {
       name: name.trim(), driver, host: host.trim(), port: p, database: database.trim(),
-      username: username.trim(), options: opt.value, read_only: readOnly, enabled,
+      username: username.trim(), options: opt.value, read_only: guide.forceReadOnly ? true : readOnly, enabled,
     }
     if (password) data.password = password
     return { ok: true, data }
@@ -422,13 +443,15 @@ function DSFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[90vh] !max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{editing ? `编辑数据源：${editing.name}` : '新建数据源'}</DialogTitle>
           <DialogDescription>数据库密码将使用 AES-256-GCM 加密后保存；编辑时密码留空表示保持原密码不变。</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
           {error && <Alert variant="destructive">{error}</Alert>}
+
+          {/* 第一行：名称 + 数据库类型 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ds-name">数据源名称</Label>
@@ -440,41 +463,112 @@ function DSFormDialog({
                 <SelectTrigger data-testid="ds-driver"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {drivers.map((d) => (
-                    <SelectItem key={d.value} value={d.value}>{d.label}{d.read_only ? '（只读）' : ''}</SelectItem>
+                    <SelectItem key={d.value} value={d.value}>{driverDisplayLabel(d)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              {curDriver?.options_hint && <span className="text-[11px] text-muted-foreground">提示：{curDriver.options_hint}</span>}
             </div>
+          </div>
+
+          {/* 全宽黄色提示框：当前数据库类型的参数配置与接入引导 */}
+          <div
+            role="note"
+            className="w-full rounded-[var(--r-dialog-card)] border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 shadow-sm dark:border-amber-500/45 dark:bg-amber-500/15"
+            data-testid="ds-driver-guide"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-amber-900 dark:text-amber-200">{guide.title}</div>
+                <p className="mt-0.5 text-xs font-medium text-amber-900/90 dark:text-amber-100/90">{guide.summary}</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-amber-950/90 dark:text-amber-100/90" data-testid="ds-driver-guide-tips">
+                  {guide.tips.map((tip, i) => <li key={i}>{tip}</li>)}
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {/* 连接参数 */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ds-host">主机地址</Label>
-              <Input id="ds-host" data-testid="ds-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="127.0.0.1 或域名" autoComplete="off" />
+              <Input id="ds-host" data-testid="ds-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder={guide.hostPlaceholder} autoComplete="off" />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ds-port">端口</Label>
               <Input id="ds-port" data-testid="ds-port" value={port} onChange={(e) => { setPort(e.target.value); setPortTouched(true) }} placeholder="端口" inputMode="numeric" autoComplete="off" />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ds-db">库名 / 服务名 / 模式名</Label>
-              <Input id="ds-db" data-testid="ds-database" value={database} onChange={(e) => setDatabase(e.target.value)} placeholder="例如 dsdb" autoComplete="off" />
+              <Label htmlFor="ds-db">{guide.dbLabel}</Label>
+              <Input id="ds-db" data-testid="ds-database" value={database} onChange={(e) => setDatabase(e.target.value)} placeholder={guide.dbPlaceholder} autoComplete="off" />
+              {guide.dbHint && <span className="text-[11px] text-muted-foreground" data-testid="ds-db-hint">{guide.dbHint}</span>}
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ds-user">数据库用户名</Label>
-              <Input id="ds-user" data-testid="ds-username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+              <Input id="ds-user" data-testid="ds-username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" placeholder="数据库登录账号" />
             </div>
             <div className="flex flex-col gap-1.5 sm:col-span-2">
               <Label htmlFor="ds-pass">数据库密码{editing ? '（留空表示不修改）' : ''}</Label>
-              <Input id="ds-pass" data-testid="ds-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder={editing ? '留空保持原密码' : '请输入密码'} />
-            </div>
-            <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <Label htmlFor="ds-opts">高级选项（JSON，可选）</Label>
-              <Textarea id="ds-opts" data-testid="ds-options" rows={3} className="font-mono text-xs" value={optionsText} onChange={(e) => setOptionsText(e.target.value)} placeholder='例如 {"sslmode":"disable"} 或 {"include_schemas":["public"]}' />
+              <PasswordInput id="ds-pass" data-testid="ds-password" toggleTestId="ds-password-toggle" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder={editing ? '留空保持原密码' : '请输入密码'} />
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-6 rounded-lg border bg-card/50 px-3 py-2.5">
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <Switch checked={readOnly} onCheckedChange={setReadOnly} data-testid="ds-readonly" />
-              <span>只读数据源<SpanHint>开启后禁止任何在线编辑</SpanHint></span>
+
+          {/* 按类型提供的常用参数控件（自动同步到高级选项 JSON） */}
+          {guide.options.length > 0 && (
+            <div className="rounded-[var(--r-dialog-card)] border bg-card/50 p-3" data-testid="ds-driver-options">
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">{curDriver ? curDriver.label : driver} · 常用驱动参数</span>
+                <span className="text-[11px] text-muted-foreground">修改后自动同步到下方高级选项；保持默认值则不写入额外参数</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {guide.options.map((f) => {
+                  if (f.kind === 'select') {
+                    return (
+                      <div className="flex flex-col gap-1.5" key={f.key}>
+                        <Label>{f.label}</Label>
+                        <Select value={getSelectOptionValue(currentOpts, f)} onValueChange={(v) => updateOption(f.key, v, f.defaultValue)}>
+                          <SelectTrigger data-testid={`ds-opt-${f.key}`} className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {f.choices.map((c) => <SelectItem key={c.value} value={c.value} className="text-xs">{c.label}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )
+                  }
+                  return (
+                    <div className="flex items-center justify-between gap-2 rounded-[var(--r-dialog-subitem)] border bg-card/60 px-3 py-2" key={f.key} data-testid={`ds-opt-card-${f.key}`}>
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-xs font-medium">{f.label}</span>
+                        {f.description && <span className="text-[11px] text-muted-foreground">{f.description}</span>}
+                      </div>
+                      <Switch checked={getOptionBool(currentOpts, f.key)} onCheckedChange={(v) => updateOption(f.key, v, f.defaultValue)} data-testid={`ds-opt-${f.key}`} />
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 高级选项 JSON */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="ds-opts">高级选项（JSON，可选）</Label>
+              <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={insertJsonExample} disabled={!parsedOpts.ok} data-testid="ds-opt-example">
+                <Plus className="h-3 w-3" />填入模式过滤示例
+              </Button>
+            </div>
+            <Textarea id="ds-opts" data-testid="ds-options" rows={3} className="font-mono text-xs" value={optionsText} onChange={(e) => setOptionsText(e.target.value)} placeholder={guide.jsonExample} />
+            {!parsedOpts.ok ? (
+              <span className="text-xs text-destructive" data-testid="ds-opts-error">高级选项不是合法的 JSON 对象，请修正后再测试连接或保存</span>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">支持 include_schemas / exclude_schemas 控制左侧可见模式（数组或英文逗号分隔字符串）。</span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6 rounded-[var(--r-dialog-card)] border bg-card/50 px-3 py-2.5">
+            <label className={cn('flex items-center gap-2 text-sm', guide.forceReadOnly ? 'cursor-not-allowed opacity-80' : 'cursor-pointer')}>
+              <Switch checked={guide.forceReadOnly ? true : readOnly} disabled={!!guide.forceReadOnly} onCheckedChange={setReadOnly} data-testid="ds-readonly" />
+              <span>只读数据源<SpanHint>{guide.forceReadOnly ? 'ClickHouse 驱动固定只读' : '开启后禁止任何在线编辑'}</SpanHint></span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <Switch checked={enabled} onCheckedChange={setEnabled} data-testid="ds-enabled" />
@@ -681,7 +775,7 @@ export default function DatasourcesPanel() {
                 <TabsTrigger value="rules" data-testid="ds-tab-rules"><ShieldAlert className="h-3.5 w-3.5" />敏感列规则</TabsTrigger>
               </TabsList>
               <TabsContent value="basic">
-                <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 rounded-lg border bg-card/50 p-4 text-sm sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 rounded-[var(--r-card-inset)] border bg-card/50 p-4 text-sm sm:grid-cols-2">
                   {[
                     ['数据源 ID', selected.id, true],
                     ['名称', selected.name],
@@ -706,7 +800,7 @@ export default function DatasourcesPanel() {
                   ))}
                   <div className="sm:col-span-2">
                     <div className="mb-1 text-xs text-muted-foreground">高级选项</div>
-                    <pre className="max-h-40 overflow-auto rounded-md bg-muted/60 p-2.5 font-mono text-[11px]">{JSON.stringify(selected.options || {}, null, 2)}</pre>
+                    <pre className="max-h-40 overflow-auto rounded-[var(--r-card-inset2)] bg-muted/60 p-2.5 font-mono text-[11px]">{JSON.stringify(selected.options || {}, null, 2)}</pre>
                   </div>
                 </div>
               </TabsContent>

@@ -15,9 +15,10 @@ import { toastError, toastSuccess } from './toast'
 import FilterBuilder from './FilterBuilder'
 import EditDrawer from './EditDrawer'
 import ExportDialog from './ExportDialog'
-import { displayFilterChip, formatCell, isIntegerColumn } from '../lib/format'
+import { copyValueFor, displayFilterChip, formatCell, isIntegerColumn } from '../lib/format'
+import { copyText } from '../lib/clipboard'
 import {
-  AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Columns3, Download, Filter as FilterIcon,
+  AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Columns3, Copy, Download, Filter as FilterIcon,
   Pencil, Plus, RefreshCw, RotateCcw, Trash2, ArrowDownAZ, X, ShieldOff, EyeOff, SlidersHorizontal, Check,
 } from 'lucide-react'
 
@@ -243,10 +244,14 @@ export default function TableView({
   const [dsDir, setDsDir] = useState<'asc' | 'desc'>('asc')
   const [fullText, setFullText] = useState<{ title: string; text: string } | null>(null)
   const [jumpTo, setJumpTo] = useState('')
+  // 列显隐待应用状态（null = 与已保存一致）
+  const [pendingVisible, setPendingVisible] = useState<string[] | null>(null)
+  const [colsOpen, setColsOpen] = useState(false)
 
   /* ---------- derived ---------- */
   const allNames = columns.map((c) => c.name)
-  const visibleNames: string[] | null = useMemo(() => {
+  // 已保存的列显隐（来自表偏好）
+  const savedVisibleNames: string[] | null = useMemo(() => {
     if (!pref) return null
     if (!pref.columns_visible) return null
     const filtered = pref.columns_visible.filter((n) => allNames.indexOf(n) >= 0)
@@ -254,17 +259,20 @@ export default function TableView({
     return filtered
   }, [pref && pref.columns_visible ? pref.columns_visible.join('\u0001') : '', allNames.join('\u0001')])
 
+  // 生效的列显隐：存在待应用变更时以待应用为准（表格即时预览，保存仍需点"应用"）
+  const activeVisibleNames: string[] | null = pendingVisible !== null ? pendingVisible : savedVisibleNames
+
   const visibleCols = useMemo(() => {
-    if (visibleNames === null) return columns
-    return columns.filter((c) => visibleNames.indexOf(c.name) >= 0)
-  }, [columns, visibleNames])
+    if (activeVisibleNames === null) return columns
+    return columns.filter((c) => activeVisibleNames.indexOf(c.name) >= 0)
+  }, [columns, activeVisibleNames])
   const visibleColNames = visibleCols.map((c) => c.name)
 
   const pkCols = useMemo(() => columns.filter((c) => pkNames.indexOf(c.name) >= 0), [columns, pkNames])
   const editableCols = useMemo(() => columns.filter((c) => c.editable && !c.masked), [columns])
 
-  const writable = !!columnsQuery.data?.editable && (!dsInfo || (dsInfo.permission === 'write' && !dsInfo.read_only))
-  const canExport = !!dsInfo?.can_export
+  const writable = !!columnsQuery.data?.editable && !dsInfo?.read_only
+  const canExport = columnsQuery.data && columnsQuery.data.can_export !== undefined ? !!columnsQuery.data.can_export : !!dsInfo?.can_export
   const maskedCount = columns.filter((c) => c.masked).length
   const filterableCols = columns.filter((c) => !c.masked && c.kind !== 'binary')
 
@@ -350,8 +358,12 @@ export default function TableView({
   }
 
   /* ---------- column visibility / widths ---------- */
+  /**
+   * 列显隐改为"先勾选、后应用"：勾选只改本地待应用状态，不发请求；
+   * 点"应用"才一次性写入表偏好，避免每勾一列就打一次接口。
+   */
   function toggleColumn(name: string) {
-    const cur = visibleNames === null ? allNames.slice() : visibleNames.slice()
+    const cur = activeVisibleNames === null ? allNames.slice() : activeVisibleNames.slice()
     let next: string[]
     if (cur.indexOf(name) >= 0) next = cur.filter((n) => n !== name)
     else next = allNames.filter((n) => cur.indexOf(n) >= 0 || n === name)
@@ -359,7 +371,29 @@ export default function TableView({
       toastError('至少保留一列显示')
       return
     }
-    updatePref((p) => ({ ...p, columns_visible: next }), 'now')
+    setPendingVisible(next)
+  }
+
+  async function applyColumns() {
+    if (pendingVisible === null) return
+    const next = pendingVisible
+    await updatePref((p) => ({ ...p, columns_visible: next }), 'now')
+    setPendingVisible(null)
+    setColsOpen(false)
+    toastSuccess(`已应用列显示设置（显示 ${next.length} / ${allNames.length} 列）`)
+  }
+
+  function resetColumns() {
+    setPendingVisible(null)
+  }
+
+  /* ---------- cell copy ---------- */
+  async function copyCell(col: Column, value: any) {
+    const text = copyValueFor(col, value)
+    const ok = await copyText(text)
+    const label = col.display_name || col.label || col.name
+    if (ok) toastSuccess(text === '' ? `已复制「${label}」的空值` : `已复制「${label}」的值`)
+    else toastError('复制失败，请手动选中单元格内容后按 Ctrl+C 复制')
   }
 
   const colWidth = (col: Column) => {
@@ -562,29 +596,43 @@ export default function TableView({
               {appliedFilters.length > 0 && <span className="ml-0.5 rounded-full bg-white/25 px-1.5 text-[10px]">{appliedFilters.length}</span>}
             </Button>
 
-            <DropdownMenu>
+            <DropdownMenu open={colsOpen} onOpenChange={setColsOpen}>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" data-testid="btn-columns" disabled={columns.length === 0}>
                   <Columns3 className="h-3.5 w-3.5" />列显示
+                  {pendingVisible !== null && (
+                    <span className="ml-0.5 rounded-full bg-primary/15 px-1.5 text-[10px] text-primary" data-testid="cols-pending-badge">待应用</span>
+                  )}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="max-h-[360px] w-56 overflow-y-auto">
-                {columns.map((c) => {
-                  const vis = effectiveCols.some((v) => v.name === c.name)
-                  return (
-                    <DropdownMenuItem
-                      key={c.name}
-                      data-testid={`col-toggle-${c.name}`}
-                      onSelect={(e) => { e.preventDefault(); toggleColumn(c.name) }}
-                    >
-                      <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', vis ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
-                        {vis && <Check className="h-3 w-3" strokeWidth={3} />}
-                      </span>
-                      <span className="truncate flex-1">{c.display_name || c.label || c.name}</span>
-                      {c.masked && <EyeOff className="h-3 w-3 shrink-0 text-muted-foreground" />}
-                    </DropdownMenuItem>
-                  )
-                })}
+              <DropdownMenuContent align="end" className="w-64 overflow-hidden p-0">
+                <div className="max-h-[300px] overflow-y-auto p-1 ds-scroll">
+                  {columns.map((c) => {
+                    const vis = effectiveCols.some((v) => v.name === c.name)
+                    return (
+                      <DropdownMenuItem
+                        key={c.name}
+                        data-testid={`col-toggle-${c.name}`}
+                        onSelect={(e) => { e.preventDefault(); toggleColumn(c.name) }}
+                      >
+                        <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', vis ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+                          {vis && <Check className="h-3 w-3" strokeWidth={3} />}
+                        </span>
+                        <span className="truncate flex-1">{c.display_name || c.label || c.name}</span>
+                        {c.masked && <EyeOff className="h-3 w-3 shrink-0 text-muted-foreground" />}
+                      </DropdownMenuItem>
+                    )
+                  })}
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t px-2 py-1.5">
+                  <span className="truncate text-[11px] text-muted-foreground" data-testid="cols-hint">
+                    {pendingVisible === null ? '勾选后点“应用”保存' : `已选 ${pendingVisible.length} 列，未保存`}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={pendingVisible === null} onClick={resetColumns} data-testid="cols-reset">撤销</Button>
+                    <Button size="sm" className="h-7 px-2 text-xs" disabled={pendingVisible === null} onClick={applyColumns} data-testid="cols-apply">应用</Button>
+                  </div>
+                </div>
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -705,6 +753,22 @@ export default function TableView({
 
       {/* error / warning banners */}
       <div className="flex flex-col gap-1.5 px-4 pt-2">
+        {dataQuery.isError && data && (
+          <Alert variant="destructive" data-testid="query-error-banner">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">查询失败：{queryErr?.message || '未知错误'}</div>
+                <div className="mt-0.5 text-xs opacity-90">当前表格保留展示上一次查询结果，请调整条件或点击重试。</div>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button variant="outline" size="sm" onClick={() => dataQuery.refetch()}>重试</Button>
+                {appliedFilters.length > 0 && (
+                  <Button variant="outline" size="sm" onClick={clearFilters}>清空筛选条件</Button>
+                )}
+              </div>
+            </div>
+          </Alert>
+        )}
         {submitError && (
           <Alert variant="destructive" onClose={() => { setSubmitError(''); setSubmitDetails([]) }}>
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -748,7 +812,7 @@ export default function TableView({
             </Alert>
           </div>
         )}
-        {columnsQuery.isSuccess && !dataQuery.isError && (
+        {columnsQuery.isSuccess && (!dataQuery.isError || !!data) && (
           <div className="min-w-full overflow-x-auto">
             <table className="ds-table" style={{ minWidth: tableMinWidth, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0 }} data-testid="data-table">
               <colgroup>
@@ -876,7 +940,7 @@ export default function TableView({
                           <td
                             key={col.name}
                             data-testid={`cell-${idx}-${col.name}`}
-                            className={cn('ds-td', editableCell && 'ds-cell-editable', hasPending && 'ds-cell-pending')}
+                            className={cn('ds-td group/cell relative', editableCell && 'ds-cell-editable', hasPending && 'ds-cell-pending')}
                             style={{ textAlign: disp.align }}
                             title={hasPending && newDisp ? `待提交：${disp.isNull ? '空' : disp.text} → ${newDisp.isNull ? '空' : newDisp.text}` : (disp.isNull ? '空' : disp.text)}
                             onDoubleClick={() => {
@@ -903,6 +967,20 @@ export default function TableView({
                                 ) : disp.text)}
                               </span>
                             )}
+                            <button
+                              type="button"
+                              className={cn(
+                                'pointer-events-none absolute top-1 z-10 inline-flex rounded bg-card/90 p-0.5 text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-accent hover:text-foreground focus:pointer-events-auto focus:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:opacity-100',
+                                disp.align === 'right' ? 'left-1' : 'right-1',
+                              )}
+                              title="复制该单元格的值"
+                              aria-label={`复制 ${col.display_name || col.label || col.name} 的值`}
+                              data-testid={`cell-copy-${idx}-${col.name}`}
+                              onClick={(e) => { e.stopPropagation(); void copyCell(col, hasPending ? edit.changes[col.name] : raw) }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
                           </td>
                         )
                       })}
@@ -971,7 +1049,7 @@ export default function TableView({
               withGuard(() => { setPageSize(n); setPage(1) })
             }}
           >
-            <SelectTrigger className="h-7 w-[74px] text-xs" data-testid="page-size">
+            <SelectTrigger className="h-7 w-[92px] text-xs" data-testid="page-size">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -981,7 +1059,7 @@ export default function TableView({
           <Button variant="outline" size="icon-sm" disabled={page <= 1 || dataQuery.isFetching} onClick={() => goPage(page - 1)} aria-label="上一页" data-testid="page-prev">
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <span className="min-w-[80px] text-center text-muted-foreground" data-testid="page-info">
+          <span className="min-w-[148px] whitespace-nowrap text-center text-muted-foreground" data-testid="page-info">
             第 <span className="font-medium text-foreground">{page}</span> / {totalPages !== null ? totalPages : (data && data.has_more ? page + 1 + '+' : page)} 页
           </span>
           <Button
@@ -1131,7 +1209,7 @@ export default function TableView({
               <DialogTitle>{fullText.title} · 全文</DialogTitle>
               <DialogDescription>共 {fullText.text.length} 个字符</DialogDescription>
             </DialogHeader>
-            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 font-mono text-xs">{fullText.text}</pre>
+            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--r-dialog-card)] border bg-muted/40 p-3 font-mono text-xs">{fullText.text}</pre>
           </DialogContent>
         </Dialog>
       )}

@@ -11,6 +11,17 @@
 ## 2. 用户管理
 
 - **新建用户**：填写用户名、显示名、初始密码、角色（`admin` 管理员 / `user` 普通用户）。密码至少 8 位且同时包含字母和数字。
+- **批量导入**：
+  - 在用户管理页右上角点击 **“批量导入”**（位于“新建用户”左侧），或在弹窗中点击 **“下载上传模板（CSV）”** 获取模板。
+  - 模板为带 BOM 的 **UTF-8 CSV**，Excel 可直接打开，保存时请选择 **“CSV UTF-8（逗号分隔）”**（不支持直接上传 `.xlsx`/`.xls`）。列顺序固定为：`用户名,显示名,初始密码,角色`（兼容英文表头 `username,display_name,password,role`，也支持省略可选列或调整列序）。以 `#` 开头的行与空行会自动忽略。
+  - **逐行参数校验**（上传后立即返回预览结果，不直接写库）：
+    - 用户名：必填，3–32 位字母/数字/下划线；**不能与系统现有用户重复**，也**不能与文件内其他行重复**（重复行会标明首次出现的行号）。
+    - 显示名：选填，最多 64 个字符，留空默认取用户名。
+    - 初始密码：必填，至少 8 位且同时包含字母和数字。
+    - 角色：选填，可填 `普通用户` / `user` 或 `管理员` / `admin`，留空默认 `普通用户`。
+  - **原子导入规则**：只要存在一行校验未通过，“确认导入”按钮即禁用；确认导入时服务端会**再次校验并在单个事务中写入**，任何一行不合法则整批回滚、不创建任何用户（防止预览后他人并发注册同名用户造成部分导入）。
+  - 单次最多导入 **200 人**，文件最大 **2 MB**。导入成功写入审计日志 `user.batch_import`。
+  - 相关接口（均需管理员权限）：`GET /api/admin/users/import-template`、`POST /api/admin/users/import/preview`、`POST /api/admin/users/import`。
 - **编辑**：修改显示名、角色、启用/禁用。系统禁止禁用/降级最后一个启用中的管理员。
 - **重置密码**：为指定用户设置新密码，重置后该用户旧会话失效。
 - **搜索**：按用户名/显示名搜索。
@@ -20,14 +31,23 @@
 
 ### 3.1 新建与编辑
 
-选择驱动类型（MySQL、Doris、PostgreSQL、Vastbase、Oracle、达梦、SQL Server、ClickHouse），填写名称、主机、端口、库名/模式、账号、密码，按需设置“只读”与“启用”。高级选项（JSON）支持：
+选择驱动类型（MySQL、Doris、PostgreSQL、Vastbase、Oracle、达梦、SQL Server、ClickHouse），填写名称、主机、端口、库名/模式、账号、密码，按需设置“只读”与“启用”。
 
-- `sslmode`（PostgreSQL/Vastbase：disable/prefer/require）
-- `oracle_compat`：`11g`（ROWNUM 分页）或 `12c`（OFFSET/FETCH，默认）
-- `oracle_conn`：`sid` 或 `service`
-- `sqlserver_compat`：`2012`（默认）或 `2008`（ROW_NUMBER 分页）
-- `include_schemas` / `exclude_schemas`：额外包含/排除的模式名列表（逗号分隔或数组）
-- 其他驱动连接参数（字符集、超时等）
+- **数据库类型下拉**：每种类型只显示一次标签（ClickHouse 统一显示为 `ClickHouse（只读）`），选择 ClickHouse 时会自动勾选并锁定“只读数据源”开关。
+- **黄色全宽提示框**：选择数据库类型后，名称/类型下方会出现**横向铺满整个弹窗的黄色提示框**，按类型给出接入要点（默认端口、库名与 Schema 的关系、常见踩坑、分页兼容要求、Schema 过滤建议）。
+- **库名输入框标签按类型动态变化**：
+  - MySQL / Doris / SQL Server / ClickHouse / PostgreSQL / Vastbase：显示“数据库名”（PostgreSQL/Vastbase 强调先连 Database，左侧展示该库内的 Schema）。
+  - Oracle：根据“连接方式”显示 **服务名（Service Name）** 或 **SID**，并在下方小字提示当前连接方式。
+  - 达梦 DM8：显示 **默认模式名（Schema）**（填写业务 Schema 或默认模式名）。
+- **常用驱动参数（结构化控件，自动同步到高级选项 JSON）**：
+  - MySQL / Doris：`sslmode`（默认不启用 TLS / `require` / `skip-verify`）。字符集固定 `utf8mb4`；查询超时由服务端全局 `query_timeout_seconds` 控制。
+  - PostgreSQL：`sslmode`（`prefer` 默认 / `disable` / `require`）。
+  - Vastbase：`sslmode`（`disable` 默认 / `prefer` / `require`）。
+  - Oracle：`oracle_conn`（`service` / `sid`）、`oracle_compat`（默认 `11g` ROWNUM 分页，11g/12c/19c 均通用；可选 `12c` OFFSET/FETCH 仅 12c 及以上支持）、`ssl`（布尔开关）。“库名”位置填写实例服务名或 SID（如 `XE`、`ORCL`），不是用户名或 Schema 名；连接后左侧模式列表显示的才是 Schema（如 `DEV`）。
+  - SQL Server：`sqlserver_compat`（`2012` 默认 / `2008` ROW_NUMBER 分页）、`encrypt`（`false` / `true`）。主机支持 `主机\实例名` 写法，但需同时填写该实例实际的 TCP 端口。
+  - ClickHouse：`secure`（启用 HTTPS，通常端口改为 8443；HTTP 默认 8123）。ClickHouse 固定只读。
+  - 选择默认值时不会写入冗余 JSON 键；修改结构化参数会自动更新“高级选项”JSON。
+- **高级选项（JSON，可选）**：也可手动编辑 `include_schemas` / `exclude_schemas`（限制左侧可见模式，支持数组或英文逗号分隔字符串），点击“填入模式过滤示例”可一键插入示例（不覆盖已有同名键）。JSON 格式错误时下方即时红字提示且阻止保存。
 
 密码使用 `secret_key` 派生的 AES-256-GCM 密钥加密存入 SQLite，列表与普通用户接口均不会返回密码。只读标记会让该连接对所有用户强制只读（包括管理员视角也不可写）。
 

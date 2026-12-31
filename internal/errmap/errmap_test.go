@@ -71,3 +71,21 @@ func TestIsTimeout(t *testing.T) {
 		t.Fatal("plain failure should not be timeout")
 	}
 }
+
+func TestMapOracleSpecificCodes(t *testing.T) {
+	cases := []struct{ raw, code string }{
+		{`ORA-01407: cannot update ("DEV"."T"."NAME") to NULL`, "not_null_violation"},
+		{`ORA-01438: value larger than specified precision allowed for this column`, "value_too_long"},
+		{`ORA-01861: literal does not match format string`, "date_format_error"},
+		{`ORA-00933: SQL command not properly ended`, "syntax_error"},
+		{`ORA-01400: cannot insert NULL into ("DEV"."T"."NAME")`, "not_null_violation"},
+		{`ORA-00001: unique constraint (DEV.PK_T) violated`, "unique_violation"},
+		{`ORA-12899: value too large for column NAME (actual: 80, maximum: 50)`, "value_too_long"},
+	}
+	for _, c := range cases {
+		r := Map(errors.New(c.raw), 30)
+		if r.Code != c.code {
+			t.Errorf("%s -> got code %q, want %q", c.raw, r.Code, c.code)
+		}
+	}
+}

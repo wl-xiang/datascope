@@ -4,6 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import { TooltipProvider } from './components/ui'
 import { Toaster } from './components/toast'
+import { bootstrapAppearance } from './lib/appearance'
+import { installOverlayInteractionGuard } from './lib/overlayGuard'
+import { installEscapeManager } from './lib/escapeManager'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -15,6 +18,10 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+bootstrapAppearance()
+installOverlayInteractionGuard()
+installEscapeManager()
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

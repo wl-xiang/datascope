@@ -34,14 +34,14 @@ type DriverInfo struct {
 }
 
 var DriverList = []DriverInfo{
-	{Value: "mysql", Label: "MySQL 5.7 / 8.x", DefaultPort: 3306, OptionsHint: "sslmode、字符集、超时"},
-	{Value: "doris", Label: "Apache Doris（MySQL 协议）", DefaultPort: 9030, OptionsHint: "仅 Unique Key 模型表支持 UPDATE"},
-	{Value: "postgres", Label: "PostgreSQL 10+", DefaultPort: 5432, OptionsHint: "sslmode（disable/prefer/require）"},
-	{Value: "vastbase", Label: "Vastbase G100 / openGauss", DefaultPort: 5432, OptionsHint: "sslmode"},
-	{Value: "oracle", Label: "Oracle 11g / 12c+", DefaultPort: 1521, NeedsOracle: true, OptionsHint: "oracle_compat=11g|12c；oracle_conn=sid|service"},
-	{Value: "dm", Label: "达梦 DM8", DefaultPort: 5236, OptionsHint: "库名填写模式（Schema）名"},
-	{Value: "sqlserver", Label: "SQL Server 2012+ / 2008", DefaultPort: 1433, OptionsHint: "sqlserver_compat=2012|2008；encrypt"},
-	{Value: "clickhouse", Label: "ClickHouse（只读）", DefaultPort: 8123, ReadOnly: true, OptionsHint: "HTTP 接口"},
+	{Value: "mysql", Label: "MySQL 5.7 / 8.x", DefaultPort: 3306, OptionsHint: "可选 sslmode（require/skip-verify）；默认字符集 utf8mb4"},
+	{Value: "doris", Label: "Apache Doris（MySQL 协议）", DefaultPort: 9030, OptionsHint: "默认端口 9030（FE 查询端口）；仅 Unique Key 模型表支持更新"},
+	{Value: "postgres", Label: "PostgreSQL 10+", DefaultPort: 5432, OptionsHint: "sslmode 默认 prefer（可选 disable/require）"},
+	{Value: "vastbase", Label: "Vastbase G100 / openGauss", DefaultPort: 5432, OptionsHint: "sslmode 默认 disable"},
+	{Value: "oracle", Label: "Oracle 11g / 12c+", DefaultPort: 1521, NeedsOracle: true, OptionsHint: "可选连接方式（service/sid）、分页兼容（默认 11g ROWNUM 全版本通用，或 12c OFFSET/FETCH）与 SSL"},
+	{Value: "dm", Label: "达梦 DM8", DefaultPort: 5236, OptionsHint: "库名位置填写默认模式（Schema）名"},
+	{Value: "sqlserver", Label: "SQL Server 2012+ / 2008", DefaultPort: 1433, OptionsHint: "支持 主机\\实例名；可选兼容版本（2012/2008）与 encrypt"},
+	{Value: "clickhouse", Label: "ClickHouse", DefaultPort: 8123, ReadOnly: true, OptionsHint: "HTTP 接口（默认 8123），secure 启用 HTTPS；固定只读"},
 }
 
 // ValidDriver reports whether driver is supported.

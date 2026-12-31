@@ -34,7 +34,7 @@ func prefDTO(p *store.TablePref) map[string]any {
 
 func (s *Server) handleGetPref(w http.ResponseWriter, r *http.Request) {
 	dsID, schema, table := pathParam(r, "ds"), pathParam(r, "schema"), pathParam(r, "table")
-	a, ae := s.resolveAccess(r, dsID, false, false)
+	a, ae := s.resolveTableAccess(r, dsID, schema, table, false, false)
 	if ae != nil {
 		writeAPIErr(w, r, ae)
 		return
@@ -49,16 +49,16 @@ func (s *Server) handleGetPref(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePutPref(w http.ResponseWriter, r *http.Request) {
 	dsID, schema, table := pathParam(r, "ds"), pathParam(r, "schema"), pathParam(r, "table")
-	a, ae := s.resolveAccess(r, dsID, false, false)
+	a, ae := s.resolveTableAccess(r, dsID, schema, table, false, false)
 	if ae != nil {
 		writeAPIErr(w, r, ae)
 		return
 	}
 	var req struct {
-		DefaultSortColumn string          `json:"default_sort_column"`
-		DefaultSortDir    string          `json:"default_sort_dir"`
-		ColumnsVisible    *[]string       `json:"columns_visible"`
-		ColumnWidths      map[string]int  `json:"column_widths"`
+		DefaultSortColumn string         `json:"default_sort_column"`
+		DefaultSortDir    string         `json:"default_sort_dir"`
+		ColumnsVisible    *[]string      `json:"columns_visible"`
+		ColumnWidths      map[string]int `json:"column_widths"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, r, http.StatusBadRequest, "bad_request", "请求格式无效")
@@ -194,8 +194,10 @@ func (s *Server) handlePutSidebar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	visSet := map[string]bool{}
+	visScopes := map[string]*permScopeSet{}
 	for _, d := range vis {
 		visSet[d.ID] = true
+		visScopes[d.ID] = d.Scopes
 	}
 	st := defaultSidebarState()
 	if visSet[req.CurrentDS] {
@@ -205,7 +207,13 @@ func (s *Server) handlePutSidebar(w http.ResponseWriter, r *http.Request) {
 	st.ShowTables = req.ShowTables
 	for dsID, schemas := range req.ExpandedSchemas {
 		if visSet[dsID] {
-			st.ExpandedSchemas[dsID] = dedupeStrings(schemas)
+			kept := make([]string, 0, len(schemas))
+			for _, sc := range dedupeStrings(schemas) {
+				if visScopes[dsID] == nil || visScopes[dsID].CanAccessSchema(sc) {
+					kept = append(kept, sc)
+				}
+			}
+			st.ExpandedSchemas[dsID] = kept
 		}
 	}
 	for _, id := range req.ExpandedConnections {
@@ -215,6 +223,11 @@ func (s *Server) handlePutSidebar(w http.ResponseWriter, r *http.Request) {
 	}
 	for dsID, ref := range req.CurrentTables {
 		if visSet[dsID] && ref.Schema != "" && ref.Table != "" {
+			if visScopes[dsID] != nil {
+				if _, _, ok := visScopes[dsID].TablePermission(ref.Schema, ref.Table); !ok {
+					continue
+				}
+			}
 			st.CurrentTables[dsID] = ref
 		}
 	}

@@ -83,6 +83,7 @@ datascope version                         输出版本信息
 - [部署指南](docs/deploy.md)：空白 Linux 10 分钟部署、systemd、Nginx TLS 反向代理、备份恢复
 - [用户使用说明](docs/user-guide.md)
 - [管理员手册](docs/admin-guide.md)
+- [需求分析报告与项目执行计划](docs/DataScope-需求分析报告与项目执行计划.md)
 - [E2E 测试说明](e2e/README.md)
 
 ## 目录结构
@@ -99,18 +100,18 @@ datascope version                         输出版本信息
 │   └── server/                 # HTTP 路由、认证、管理 API、浏览/编辑/导出/偏好 API
 ├── web/                        # 前端源码（Vite + React + TS + Tailwind），产物 web/dist/index.html
 ├── e2e/                        # Playwright 端到端测试与 PostgreSQL 种子脚本
-├── docs/                       # 部署、用户、管理员文档
+├── docs/                       # 部署、用户、管理员文档与需求执行计划
+│   └── DataScope-需求分析报告与项目执行计划.md  # 需求与验收基线
 ├── .github/workflows/          # CI 与跨平台构建工作流
 ├── Makefile                    # 开发、构建、检查、测试入口
-├── config.example.json         # 配置示例
-└── DataScope-需求分析报告与项目执行计划.md  # 需求与验收基线
+└── config.example.json         # 配置示例
 ```
 
 ## 测试与验收
 
 - **Go 单元测试**：`go test ./...`，覆盖 8 种方言 SQL 生成（分页/筛选/更新乐观锁/删除）、值类型映射与格式化、掩码与规则集、CSV 公式注入防护、AES-GCM 加解密、密码规则、配置加载/默认值、错误映射、SQLite 存储与级联/偏好/审计。
 - **前端单元测试**：`cd web && npm run test`（vitest），覆盖单元格/数字格式化、日期校验与快捷区间、筛选校验/转换/条件标签等。
-- **E2E 测试**：Playwright 共 6 个 spec（认证与锁定、管理后台、数据浏览/排序/筛选/导出、编辑/冲突/删除、权限/敏感列/只读、验收项 AC-02/06/09/11/12/16），已在 PostgreSQL 15 + Chromium 1255 上全量通过；步骤见 [e2e/README.md](e2e/README.md)。
+- **E2E 测试**：Playwright 共 9 个 spec（认证与锁定、管理后台、数据浏览/排序/筛选/导出、编辑/冲突/删除、权限/敏感列/只读、验收项 AC-02/06/09/11/12/16、用户批量导入与数据源参数引导、UI 体验与细粒度权限、表格交互增强），已在 PostgreSQL 15 + Chromium 1255 上全量通过（35 条用例）；步骤见 [e2e/README.md](e2e/README.md)。
 - **Chrome 84 兼容性**：Vite `build.target` 为 `chrome84`；`check-dist` 静态扫描禁止 `oklch()`、外链资源、CSS `:is()/:where()/:has()`、`color-mix()`、JS 逻辑赋值、`replaceAll`、`Array.at`、`Object.hasOwn`、`structuredClone` 等。E2E 在 Chromium 1255 上验证了无外链请求与无控制台报错；未在真实 Chrome 84 浏览器上人工回归，上线前建议在目标内网终端进行一次冒烟验收。
 
 ### 数据库驱动验证范围

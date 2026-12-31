@@ -1,6 +1,7 @@
 import type {
   AuditLog, Column, ColumnRule, Connection, DatasourceAdmin, DriverInfo, EditIssue, EditResultItem,
-  Filter, LabelItem, Me, PermEntry, QueryResult, SchemaInfo, SidebarState, Sort, TableInfo, TablePref, UserItem,
+  Filter, LabelItem, Me, PermEntry, PermScope, PermGrantGroup, QueryResult, SchemaInfo, SidebarState, Sort, TableInfo, TablePref,
+  UserImportReport, UserItem,
 } from './types'
 
 export class ApiError extends Error {
@@ -75,6 +76,10 @@ export const api = {
   listUsers: (q?: string) => request<{ items: UserItem[] }>('GET', `/api/admin/users${q ? '?q=' + enc(q) : ''}`),
   createUser: (payload: { username: string; display_name: string; password: string; role: string }) =>
     request<UserItem>('POST', '/api/admin/users', payload),
+  previewUserImport: (csv: string) =>
+    request<UserImportReport>('POST', '/api/admin/users/import/preview', { csv }),
+  importUsers: (csv: string) =>
+    request<{ count: number; items: UserItem[] }>('POST', '/api/admin/users/import', { csv }),
   updateUser: (id: string, payload: { display_name?: string; role?: string; enabled?: boolean }) =>
     request<UserItem>('PATCH', `/api/admin/users/${enc(id)}`, payload),
   resetPassword: (id: string, password: string) =>
@@ -104,8 +109,10 @@ export const api = {
       users: { id: string; username: string; display_name: string; enabled: boolean }[]
       datasources: { id: string; name: string; driver: string; enabled: boolean; read_only: boolean }[]
       entries: PermEntry[]
+      scopes?: PermScope[]
     }>('GET', '/api/admin/permissions'),
-  putPerms: (entries: PermEntry[]) => request<{ ok: boolean; updated: number }>('PUT', '/api/admin/permissions', { entries }),
+  putPerms: (payload: PermEntry[] | { grants: PermGrantGroup[] }) =>
+    request<{ ok: boolean; updated: number; scopes: number }>('PUT', '/api/admin/permissions', Array.isArray(payload) ? { entries: payload } : payload),
   auditLogs: (params: Record<string, string>) => {
     const q = Object.keys(params)
       .filter((k) => params[k] !== '' && params[k] !== undefined)
@@ -120,7 +127,7 @@ export const api = {
   tables: (dsId: string, schema: string, q?: string) =>
     request<{ items: TableInfo[] }>('GET', `/api/datasources/${enc(dsId)}/tables?schema=${enc(schema)}${q ? '&q=' + enc(q) : ''}`),
   columns: (dsId: string, schema: string, table: string) =>
-    request<{ items: Column[]; primary_key: string[]; editable: boolean; table_display_name: string }>('GET', `${tablePath(dsId, schema, table)}/columns`),
+    request<{ items: Column[]; primary_key: string[]; editable: boolean; can_export?: boolean; table_display_name: string }>('GET', `${tablePath(dsId, schema, table)}/columns`),
   query: (dsId: string, schema: string, table: string, body: any, signal?: AbortSignal) =>
     request<QueryResult>('POST', `${tablePath(dsId, schema, table)}/query`, body, { signal }),
   count: (dsId: string, schema: string, table: string, filters: Filter[]) =>

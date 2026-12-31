@@ -1,6 +1,7 @@
 package dbx
 
 import (
+	"time"
 	"reflect"
 	"strings"
 	"testing"
@@ -123,13 +124,13 @@ func TestBuildPageQueryModes(t *testing.T) {
 		t.Errorf("oracle 11g placeholders/args wrong: args=%v q=%s", args, q)
 	}
 
-	ora12, _ := NewDialect("oracle", nil)
+	ora12, _ := NewDialect("oracle", map[string]any{"oracle_compat": "12c"})
 	q, _ = ora12.BuildPageQuery(PageQuery{Schema: "HR", Table: "EMP", Columns: cols, Sorts: sorts, Limit: 20, Offset: 40})
 	if !strings.Contains(q, "OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY") || !strings.Contains(q, `ORDER BY "age" DESC, "id" ASC`) {
 		t.Errorf("oracle 12c query: %s", q)
 	}
 	// Oracle 12c requires ORDER BY for OFFSET/FETCH; without sorts it must be absent from SQL or default order if any.
-	ora12NoSort, _ := NewDialect("oracle", nil)
+	ora12NoSort, _ := NewDialect("oracle", map[string]any{"oracle_compat": "12c"})
 	q, _ = ora12NoSort.BuildPageQuery(PageQuery{Schema: "HR", Table: "EMP", Columns: cols, Limit: 5, Offset: 0})
 	if !strings.Contains(q, "OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY") {
 		t.Errorf("oracle 12c no sort query: %s", q)
@@ -275,5 +276,53 @@ func TestOrderByAndQuotingHelpers(t *testing.T) {
 	q, _ = my.BuildPageQuery(PageQuery{Table: "t", Columns: []string{"a"}, Sorts: []Sort{{Column: "a", Dir: "weird"}}})
 	if !strings.Contains(q, "ORDER BY `a` ASC") {
 		t.Errorf("invalid sort dir should default asc: %s", q)
+	}
+}
+
+func TestOracleValueConvertersAndRownumPagination(t *testing.T) {
+	if oracleIntVal(nil) != 0 || oracleIntVal(int64(32)) != 32 || oracleIntVal([]byte("100")) != 100 || oracleIntVal(float64(10)) != 10 {
+		t.Fatal("oracleIntVal conversion failed")
+	}
+	if oracleStrVal(nil) != "" || oracleStrVal([]byte("abc")) != "abc" || oracleStrVal("x") != "x" {
+		t.Fatal("oracleStrVal conversion failed")
+	}
+	ora := newOracleDialect(map[string]any{"oracle_compat": "11g"})
+	q := PageQuery{
+		Schema: "DEV", Table: "T_TEST",
+		Columns: []string{"ID", "NAME"},
+		Filters: []Filter{{Column: "AGE", Op: "gte", Value: "18"}},
+		Sorts:   []Sort{{Column: "ID", Dir: "asc"}},
+		Limit:   20, Offset: 20,
+	}
+	sqlStr, args := buildPageQuery(ora, q)
+	if !strings.Contains(sqlStr, "ROWNUM") || !strings.Contains(sqlStr, `"__ds_rn" > 20`) || strings.Contains(sqlStr, "OFFSET ") {
+		t.Fatalf("unexpected 11g rownum pagination SQL: %s", sqlStr)
+	}
+	if len(args) != 1 {
+		t.Fatalf("expected 1 bind arg, got %d (%s)", len(args), sqlStr)
+	}
+}
+
+func TestWrapOracleTimeBinds(t *testing.T) {
+	tm := time.Date(1990, 5, 20, 10, 20, 30, 0, time.UTC)
+	inSQL := `SELECT * FROM "T" WHERE "D" >= :1 AND "N" = :2 AND "D2" = :3 AND "D3" = :99`
+	// :1 和 :3 对应 time.Time 时替换
+	args := []any{tm, 5, tm}
+	outSQL, outArgs := wrapOracleTimeBinds(inSQL, args)
+	if !strings.Contains(outSQL, `TO_TIMESTAMP(:1, 'YYYY-MM-DD HH24:MI:SS')`) || !strings.Contains(outSQL, `TO_TIMESTAMP(:3, 'YYYY-MM-DD HH24:MI:SS')`) || !strings.Contains(outSQL, `= :99`) {
+		t.Fatalf("time binds not wrapped: %s", outSQL)
+	}
+	for i := range outArgs {
+		if _, isTime := outArgs[i].(time.Time); isTime {
+			t.Fatalf("outArgs[%d] still time.Time: %v", i, outArgs[i])
+		}
+	}
+	if outArgs[0] != "1990-05-20 10:20:30" {
+		t.Fatalf("unexpected formatted time arg: %v", outArgs[0])
+	}
+	// 默认兼容模式应为 11g rownum
+	d := newOracleDialect(nil)
+	if d.Caps().Pagination != "rownum" {
+		t.Fatalf("default oracle pagination should be rownum, got %s", d.Caps().Pagination)
 	}
 }

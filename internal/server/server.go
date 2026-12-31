@@ -109,6 +109,9 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /api/admin/users", s.withAdmin(s.handleListUsers))
 	m.HandleFunc("POST /api/admin/users", s.withAdmin(s.handleCreateUser))
+	m.HandleFunc("GET /api/admin/users/import-template", s.withAdmin(s.handleUserImportTemplate))
+	m.HandleFunc("POST /api/admin/users/import/preview", s.withAdmin(s.handleUserImportPreview))
+	m.HandleFunc("POST /api/admin/users/import", s.withAdmin(s.handleUserImport))
 	m.HandleFunc("PATCH /api/admin/users/{id}", s.withAdmin(s.handleUpdateUser))
 	m.HandleFunc("POST /api/admin/users/{id}/reset-password", s.withAdmin(s.handleResetPassword))
 
@@ -296,7 +299,11 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/favicon.ico" {
-		w.WriteHeader(http.StatusNoContent)
+		s.serveFavicon(w, r, "ico")
+		return
+	}
+	if r.URL.Path == "/favicon.svg" {
+		s.serveFavicon(w, r, "svg")
 		return
 	}
 	if len(s.index) == 0 {
@@ -325,9 +332,10 @@ func writeAPIErr(w http.ResponseWriter, r *http.Request, e *apiErr) {
 type access struct {
 	user      *store.User
 	ds        *store.Datasource
-	perm      string // read | write
+	perm      string // read | write (effective for the current schema/table when applicable)
 	canExport bool
 	isAdmin   bool
+	scopes    *permScopeSet
 	db        *sql.DB
 	dialect   dbx.Dialect
 }
@@ -347,8 +355,9 @@ func (s *Server) cfgForDS(ds *store.Datasource) (dbx.ConnConfig, error) {
 // visibleDatasources returns datasources visible to the user with permission levels.
 type dsWithPerm struct {
 	*store.Datasource
-	Perm      string `json:"permission"`
-	CanExport bool   `json:"can_export"`
+	Perm      string        `json:"permission"`
+	CanExport bool          `json:"can_export"`
+	Scopes    *permScopeSet `json:"-"`
 }
 
 func (s *Server) visibleDatasources(ctx context.Context, u *store.User) ([]dsWithPerm, error) {
@@ -365,29 +374,37 @@ func (s *Server) visibleDatasources(ctx context.Context, u *store.User) ([]dsWit
 		}
 		return out, nil
 	}
-	perms, err := s.store.ListPerms(ctx)
+	perms, err := s.store.ListUserPermScopes(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
-	pm := map[string]*store.Perm{}
+	byDS := map[string][]*store.PermScope{}
 	for _, p := range perms {
-		if p.UserID == u.ID {
-			pm[p.DatasourceID] = p
-		}
+		byDS[p.DatasourceID] = append(byDS[p.DatasourceID], p)
 	}
 	for _, d := range all {
 		if !d.Enabled {
 			continue
 		}
-		if p, ok := pm[d.ID]; ok && (p.Permission == "read" || p.Permission == "write") {
-			out = append(out, dsWithPerm{Datasource: d, Perm: p.Permission, CanExport: p.CanExport})
+		set := newPermScopeSet(false, byDS[d.ID])
+		if set.HasAny() {
+			out = append(out, dsWithPerm{Datasource: d, Perm: set.MaxPermission(), CanExport: set.AnyExport(), Scopes: set})
 		}
 	}
 	return out, nil
 }
 
-// resolveAccess checks permissions for a datasource data endpoint.
+// resolveAccess checks connection-level permissions (schemas/tables listing).
 func (s *Server) resolveAccess(r *http.Request, dsID string, needWrite, needExport bool) (*access, *apiErr) {
+	return s.resolveAccessFor(r, dsID, "", "", needWrite, needExport)
+}
+
+// resolveTableAccess checks table-level permissions based on authorization scopes.
+func (s *Server) resolveTableAccess(r *http.Request, dsID, schema, table string, needWrite, needExport bool) (*access, *apiErr) {
+	return s.resolveAccessFor(r, dsID, schema, table, needWrite, needExport)
+}
+
+func (s *Server) resolveAccessFor(r *http.Request, dsID, schema, table string, needWrite, needExport bool) (*access, *apiErr) {
 	u := userFrom(r)
 	ctx := r.Context()
 	ds, err := s.store.GetDatasource(ctx, dsID)
@@ -399,24 +416,30 @@ func (s *Server) resolveAccess(r *http.Request, dsID string, needWrite, needExpo
 	}
 	a := &access{user: u, ds: ds, isAdmin: u.Role == "admin"}
 	if a.isAdmin {
-		a.perm = "write"
-		a.canExport = true
+		a.scopes = newPermScopeSet(true, nil)
 	} else {
-		p, err := s.store.GetPerm(ctx, u.ID, dsID)
+		dscopes, err := s.store.ListUserDatasourcePermScopes(ctx, u.ID, ds.ID)
 		if err != nil {
 			return nil, &apiErr{500, "internal_error", "服务器内部错误", nil}
 		}
-		if p == nil {
+		a.scopes = newPermScopeSet(false, dscopes)
+		if !a.scopes.HasAny() {
 			return nil, &apiErr{http.StatusNotFound, "datasource_not_found", "该连接不存在或无权访问", nil}
 		}
-		a.perm = p.Permission
-		a.canExport = p.CanExport
 	}
-	if needWrite && a.perm != "write" {
-		return nil, &apiErr{http.StatusForbidden, "write_forbidden", "您没有该连接的写权限", nil}
-	}
-	if needExport && !a.canExport {
-		return nil, &apiErr{http.StatusForbidden, "export_forbidden", "未授予导出权限", nil}
+	if schema != "" && table != "" {
+		if ae := a.authorizeTableRule(schema, table, needWrite, needExport); ae != nil {
+			return nil, ae
+		}
+	} else {
+		a.perm = a.scopes.MaxPermission()
+		a.canExport = a.scopes.AnyExport()
+		if needWrite && a.perm != "write" {
+			return nil, &apiErr{http.StatusForbidden, "write_forbidden", "您没有该连接的写权限", nil}
+		}
+		if needExport && !a.canExport {
+			return nil, &apiErr{http.StatusForbidden, "export_forbidden", "未授予导出权限", nil}
+		}
 	}
 	cc, err := s.cfgForDS(ds)
 	if err != nil {
@@ -495,7 +518,9 @@ type countEntry struct {
 	exp time.Time
 }
 
-func newCountCache(ttl time.Duration) *countCache { return &countCache{ttl: ttl, m: map[string]countEntry{}} }
+func newCountCache(ttl time.Duration) *countCache {
+	return &countCache{ttl: ttl, m: map[string]countEntry{}}
+}
 
 func (c *countCache) get(key string) (int64, bool) {
 	c.mu.Lock()
@@ -550,4 +575,10 @@ func (c *tableCountCache) set(key string, n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[key] = ttlInt{n: n, exp: time.Now().Add(c.ttl)}
+}
+
+func (c *tableCountCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m = map[string]ttlInt{}
 }
