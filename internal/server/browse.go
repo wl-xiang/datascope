@@ -138,9 +138,18 @@ func (s *Server) loadTableMeta(ctx context.Context, a *access, schema, table str
 		pkOrd[k] = i + 1
 	}
 	meta := &tableMeta{SchemaName: schema, TableName: table, ByName: map[string]dbx.Column{}, PKSet: map[string]bool{}, Editable: tableEditable, TableLabel: labels[labelKey(schema, table, "")]}
+	// 字段级授权：该表若仅通过“指定字段”规则开放，则裁剪掉未授权的字段
+	allowedCols, colRestricted := a.scopes.VisibleColumns(schema, table)
+	allowedSet := map[string]bool{}
+	for _, c := range allowedCols {
+		allowedSet[c] = true
+	}
 	for _, c := range cols {
 		hidden, masked := rs.Protection(schema, table, c.Name)
 		if hidden && !a.isAdmin {
+			continue
+		}
+		if colRestricted && !allowedSet[c.Name] {
 			continue
 		}
 		if a.isAdmin {
@@ -337,6 +346,79 @@ func (s *Server) handleTables(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeData(w, map[string]any{"items": out})
+}
+
+// handleSearchTables searches table names across every datasource visible to the current user.
+// It powers the single search box at the top of the sidebar.
+func (s *Server) handleSearchTables(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if q == "" {
+		writeData(w, map[string]any{"items": []any{}})
+		return
+	}
+	ctx := r.Context()
+	u := userFrom(r)
+	list, err := s.visibleDatasources(ctx, u)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, "internal_error", "查询数据源失败")
+		return
+	}
+	const maxResults = 100
+	items := make([]map[string]any, 0)
+	for _, d := range list {
+		if len(items) >= maxResults {
+			break
+		}
+		cc, err := s.cfgForDS(d.Datasource)
+		if err != nil {
+			continue
+		}
+		db, dl, err := s.dbm.Get(d.ID, cc)
+		if err != nil {
+			continue
+		}
+		labels, _ := s.loadLabelMap(ctx, d.ID)
+		qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		schemas, err := dl.ListSchemas(qctx, db)
+		if err != nil {
+			cancel()
+			continue
+		}
+		for _, sc := range dbx.FilterSchemas(dl.Caps(), schemas, d.Options) {
+			if u.Role != "admin" && d.Scopes != nil && !d.Scopes.CanAccessSchema(sc.Name) {
+				continue
+			}
+			tables, err := dl.ListTables(qctx, db, sc.Name)
+			if err != nil {
+				continue
+			}
+			for _, t := range tables {
+				if u.Role != "admin" && d.Scopes != nil {
+					if _, _, ok := d.Scopes.TablePermission(sc.Name, t.Name); !ok {
+						continue
+					}
+				}
+				label := labels[labelKey(sc.Name, t.Name, "")]
+				dn := displayName(label, t.Comment, t.Name)
+				if !strings.Contains(strings.ToLower(t.Name), q) && !strings.Contains(strings.ToLower(dn), q) {
+					continue
+				}
+				items = append(items, map[string]any{
+					"ds_id": d.ID, "ds_name": d.Name,
+					"schema": sc.Name, "schema_display_name": displayName("", sc.Comment, sc.Name),
+					"name": t.Name, "display_name": dn,
+				})
+				if len(items) >= maxResults {
+					break
+				}
+			}
+			if len(items) >= maxResults {
+				break
+			}
+		}
+		cancel()
+	}
+	writeData(w, map[string]any{"items": items})
 }
 
 func (s *Server) handleColumns(w http.ResponseWriter, r *http.Request) {

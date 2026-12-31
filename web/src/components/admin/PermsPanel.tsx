@@ -7,13 +7,17 @@ import {
   Alert, Badge, Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, cn,
 } from '../ui'
 import { toastSuccess, toastError } from '../toast'
-import { Save, ShieldCheck, Info, Plus, Trash2, Table2, Layers, Database, UserCheck } from 'lucide-react'
+import ColumnPickerDialog from './ColumnPickerDialog'
+import PermsOverview from './PermsOverview'
+import { Save, ShieldCheck, Info, Plus, Trash2, Table2, Layers, Database, UserCheck, Columns3, ChevronDown, X } from 'lucide-react'
 
 interface DraftScope {
   _k: string
   scope_type: ScopeType
   schema_name: string
   table_name: string
+  /** scope_type='columns' 时生效：该表允许访问的字段名列表 */
+  columns: string[]
   permission: 'read' | 'write'
   can_export: boolean
 }
@@ -31,9 +35,10 @@ function groupKey(uid: string, did: string): string {
 function toDraft(s: PermScope): DraftScope {
   return {
     _k: nextKey(),
-    scope_type: (s.scope_type === 'schema' || s.scope_type === 'table' ? s.scope_type : 'connection') as ScopeType,
+    scope_type: (s.scope_type === 'schema' || s.scope_type === 'table' || s.scope_type === 'columns' ? s.scope_type : 'connection') as ScopeType,
     schema_name: s.schema_name || '',
     table_name: s.table_name || '',
+    columns: Array.isArray(s.columns) ? s.columns.slice() : [],
     permission: s.permission === 'write' ? 'write' : 'read',
     can_export: !!s.can_export,
   }
@@ -45,9 +50,10 @@ function normScopeItems(list: DraftScope[] | undefined): string[] {
     .map((s) => {
       const st: ScopeType = s.scope_type
       const sc = st === 'connection' ? '' : s.schema_name.trim()
-      const tb = st === 'table' ? s.table_name.trim() : ''
+      const tb = st === 'table' || st === 'columns' ? s.table_name.trim() : ''
       const perm = s.permission === 'write' ? 'write' : 'read'
-      return `${st}|${sc}|${tb}|${perm}|${s.can_export ? '1' : '0'}`
+      const cols = st === 'columns' ? (s.columns || []).slice().sort().join(',') : ''
+      return `${st}|${sc}|${tb}|${perm}|${s.can_export ? '1' : '0'}|${cols}`
     })
     .sort()
 }
@@ -64,9 +70,13 @@ function groupsEqual(a: DraftScope[] | undefined, b: DraftScope[] | undefined): 
 
 function scopeText(s: DraftScope | PermScope): string {
   const perm = (s.permission === 'write' ? '读写' : '只读') + (s.can_export ? '·可导出' : '')
-  if (s.scope_type === 'schema') return `模式 ${s.schema_name}（${perm}）`
-  if (s.scope_type === 'table') return `表 ${s.schema_name}.${s.table_name}（${perm}）`
-  return `整个连接（${perm}）`
+  if (s.scope_type === 'schema') return `模式级：${s.schema_name}（${perm}）`
+  if (s.scope_type === 'table') return `表级：${s.schema_name}.${s.table_name}（${perm}）`
+  if (s.scope_type === 'columns') {
+    const cols = (s.columns || []).join('、')
+    return `列级：${s.schema_name}.${s.table_name}（字段：${cols || '未配置'}）（${perm}）`
+  }
+  return `数据源级：整个连接（${perm}）`
 }
 
 function validateScopes(list: DraftScope[]): string | null {
@@ -79,6 +89,11 @@ function validateScopes(list: DraftScope[]): string | null {
       const sc = s.schema_name.trim()
       const tb = s.table_name.trim()
       if (!sc || !tb || sc.length > 128 || tb.length > 128) return `第 ${i + 1} 条规则：按数据表授权时 Schema 与表名不能为空且不超过 128 字符`
+    } else if (s.scope_type === 'columns') {
+      const sc = s.schema_name.trim()
+      const tb = s.table_name.trim()
+      if (!sc || !tb || sc.length > 128 || tb.length > 128) return `第 ${i + 1} 条规则：按字段授权时 Schema 与表名不能为空且不超过 128 字符`
+      if (!s.columns || s.columns.length === 0) return `第 ${i + 1} 条规则：按字段授权时至少需要勾选一个字段`
     }
   }
   return null
@@ -128,7 +143,7 @@ function SuggestInput({
   return (
     <div ref={ref} className="relative min-w-0 flex-1">
       <Input
-        className={cn('h-8 text-xs font-mono', invalid && 'border-destructive focus:ring-destructive')}
+        className={cn('h-8 pr-7 text-xs font-mono', invalid && 'border-destructive focus:ring-destructive')}
         value={value}
         placeholder={placeholder}
         title={value ? `${value}（可直接输入精确名称，或从下方候选中选择）` : placeholder}
@@ -144,6 +159,18 @@ function SuggestInput({
         }}
         data-testid={testId}
       />
+      {/* 右侧箭头：提示这是可展开候选列表的下拉输入框 */}
+      <button
+        type="button"
+        tabIndex={-1}
+        className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+        title={open ? '收起候选列表' : '展开候选列表'}
+        aria-label={open ? '收起候选列表' : '展开候选列表'}
+        data-testid={`${testId}-toggle`}
+        onMouseDown={(e) => { e.preventDefault(); setOpen(!open) }}
+      >
+        <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-180')} />
+      </button>
       {open && (suggestions.length > 0 || loading) && (
         <div
           className="absolute left-0 right-0 top-full z-[60] mt-1 max-h-52 min-w-[180px] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
@@ -183,7 +210,8 @@ function ScopeRowEditor({
   onRemove: () => void
 }) {
   const needSchema = row.scope_type !== 'connection'
-  const needTable = row.scope_type === 'table'
+  const needTable = row.scope_type === 'table' || row.scope_type === 'columns'
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   const schemasQuery = useQuery({
     queryKey: ['perm-admin-schemas', dsId],
@@ -216,17 +244,19 @@ function ScopeRowEditor({
             onChange({
               scope_type: st,
               schema_name: st === 'connection' ? '' : row.schema_name,
-              table_name: st === 'table' ? row.table_name : '',
+              table_name: st === 'table' || st === 'columns' ? row.table_name : '',
+              columns: st === 'columns' ? row.columns : [],
             })
           }}
         >
-          <SelectTrigger className="h-8 w-[156px] shrink-0 text-xs" data-testid={`perm-scope-type-${dsName}-${idx}`} title="选择授权粒度：整个连接 / 指定 Schema / 指定数据表">
+          <SelectTrigger className="h-8 w-[176px] shrink-0 text-xs" data-testid={`perm-scope-type-${dsName}-${idx}`} title="选择授权粒度：数据源级 / 模式级 / 表级 / 列级">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="connection">整个数据源连接</SelectItem>
-            <SelectItem value="schema">整个 Schema / Database</SelectItem>
-            <SelectItem value="table">指定某一张数据表</SelectItem>
+            <SelectItem value="connection">数据源级：整个数据源连接</SelectItem>
+            <SelectItem value="schema">模式级：整个 Schema / Database</SelectItem>
+            <SelectItem value="table">表级：指定单张数据表</SelectItem>
+            <SelectItem value="columns">列级：指定数据表的指定字段</SelectItem>
           </SelectContent>
         </Select>
 
@@ -261,6 +291,11 @@ function ScopeRowEditor({
               invalid={tbInvalid}
               loading={tablesQuery.isLoading}
             />
+            {row.scope_type === 'columns' && (
+              <Button type="button" variant="outline" size="sm" className="h-8 shrink-0 gap-1 text-xs" onClick={() => setPickerOpen(true)} data-testid={`perm-columns-btn-${dsName}-${idx}`}>
+                <Columns3 className="h-3.5 w-3.5" />配置字段{row.columns.length > 0 ? `（${row.columns.length}）` : ''}
+              </Button>
+            )}
           </div>
         )}
 
@@ -293,6 +328,31 @@ function ScopeRowEditor({
       )}
       {scInvalid && <div className="mt-1 text-[11px] text-destructive">请填写 Schema / 模式名称</div>}
       {tbInvalid && <div className="mt-1 text-[11px] text-destructive">请填写表名</div>}
+      {row.scope_type === 'columns' && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-2" data-testid={`perm-columns-list-${dsName}-${idx}`}>
+          <span className="text-[11px] text-muted-foreground">允许访问的字段：</span>
+          {row.columns.length === 0 && <span className="text-[11px] text-destructive">尚未选择字段，请点击「配置字段」勾选</span>}
+          {row.columns.map((c) => (
+            <span key={c} className="inline-flex items-center gap-1 rounded-full border bg-card px-2 py-0.5 font-mono text-[11px]">
+              {c}
+              <button type="button" className="rounded-full p-0.5 hover:bg-accent" aria-label={`移除字段 ${c}`} onClick={() => onChange({ columns: row.columns.filter((x) => x !== c) })}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {row.scope_type === 'columns' && (
+        <ColumnPickerDialog
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          dsId={dsId}
+          schema={row.schema_name}
+          table={row.table_name}
+          value={row.columns}
+          onConfirm={(cols) => onChange({ columns: cols })}
+        />
+      )}
     </div>
   )
 }
@@ -313,6 +373,7 @@ function DsGrantCard({
       scope_type: st,
       schema_name: st === 'connection' ? '' : (firstRow && firstRow.schema_name ? firstRow.schema_name : ''),
       table_name: '',
+      columns: [],
       permission: 'read',
       can_export: false,
     }
@@ -371,14 +432,17 @@ function DsGrantCard({
 
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
         <span className="text-[11px] text-muted-foreground">添加规则粒度：</span>
+        <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => addScope('columns')} data-testid={`perm-add-columns-${ds.name}`}>
+          <Columns3 className="h-3 w-3" />+ 指定字段（列级）
+        </Button>
         <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => addScope('table')} data-testid={`perm-add-table-${ds.name}`}>
-          <Table2 className="h-3 w-3" />+ 指定数据表
+          <Table2 className="h-3 w-3" />+ 指定数据表（表级）
         </Button>
         <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => addScope('schema')} data-testid={`perm-add-schema-${ds.name}`}>
-          <Layers className="h-3 w-3" />+ 整个 Schema
+          <Layers className="h-3 w-3" />+ 整个 Schema（模式级）
         </Button>
         <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => addScope('connection')} data-testid={`perm-add-conn-${ds.name}`}>
-          <Database className="h-3 w-3" />+ 整个连接
+          <Database className="h-3 w-3" />+ 整个连接（数据源级）
         </Button>
       </div>
     </div>
@@ -399,8 +463,9 @@ export default function PermsPanel() {
   const [saving, setSaving] = useState(false)
   const lastSyncedRef = useRef<string>('')
 
-  function computeSigFromInputs(list: { user_id: string; datasource_id: string; scope_type: string; schema_name: string; table_name: string; permission: string; can_export: boolean }[]): string {
-    return JSON.stringify(list.map((s) => `${s.user_id}|${s.datasource_id}|${s.scope_type}|${s.schema_name}|${s.table_name}|${s.permission}|${s.can_export}`).sort())
+  function computeSigFromInputs(list: { user_id: string; datasource_id: string; scope_type: string; schema_name: string; table_name: string; permission: string; can_export: boolean; columns?: string[] }[]): string {
+    const cols = (s: { columns?: string[] }) => (s.columns || []).slice().sort().join(',')
+    return JSON.stringify(list.map((s) => `${s.user_id}|${s.datasource_id}|${s.scope_type}|${s.schema_name}|${s.table_name}|${s.permission}|${s.can_export}|${cols(s)}`).sort())
   }
 
   function buildFromServer(scopes: PermScope[]): Record<string, DraftScope[]> {
@@ -468,7 +533,7 @@ export default function PermsPanel() {
     setDraft((prev) => ({
       ...prev,
       [k]: [{
-        _k: nextKey(), scope_type: 'connection', schema_name: '', table_name: '',
+        _k: nextKey(), scope_type: 'connection', schema_name: '', table_name: '', columns: [],
         permission: 'read', can_export: false,
       }],
     }))
@@ -506,7 +571,8 @@ export default function PermsPanel() {
       const scopes: PermScopeInput[] = (draft[k] || []).map((s) => ({
         scope_type: s.scope_type,
         schema_name: s.scope_type === 'connection' ? '' : s.schema_name.trim(),
-        table_name: s.scope_type === 'table' ? s.table_name.trim() : '',
+        table_name: s.scope_type === 'table' || s.scope_type === 'columns' ? s.table_name.trim() : '',
+        columns: s.scope_type === 'columns' ? (s.columns || []).slice() : [],
         permission: s.permission,
         can_export: !!s.can_export,
       }))
@@ -526,7 +592,8 @@ export default function PermsPanel() {
         list.forEach((x) => {
           mergedServer.push({
             user_id: g.user_id, datasource_id: g.datasource_id, scope_type: x.scope_type,
-            schema_name: x.schema_name, table_name: x.table_name, permission: x.permission, can_export: x.can_export,
+            schema_name: x.schema_name, table_name: x.table_name, columns: x.columns,
+            permission: x.permission, can_export: x.can_export,
           })
         })
         if (list.length === 0) delete expectedDraft[k]
@@ -563,9 +630,10 @@ export default function PermsPanel() {
         <div className="flex items-start gap-2">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
           <div className="text-xs leading-relaxed">
-            <div className="font-medium text-foreground">支持三级授权粒度：整个数据库连接 ｜ 指定 Schema / Database ｜ 指定某张数据表</div>
+            <div className="font-medium text-foreground">支持四级授权粒度：数据源级（整个连接）｜ 模式级（整个 Schema / Database）｜ 表级（指定单张数据表）｜ 列级（指定数据表的指定字段）</div>
             <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
               <li>仅授予某张表或某个 Schema 时，用户侧栏与接口<b>只展示授权范围内的 Schema 和表</b>；未授权的连接、Schema、表均不可见且接口返回 404（不暴露其是否存在）。</li>
+              <li>使用<b>列级（指定字段）</b>粒度时，该表仅开放勾选的字段：未勾选字段不出现在列表、筛选、排序、导出与接口返回中；若同一张表另有整表授权，则按整表可见处理。</li>
               <li>同一用户的多条规则若同时命中同一张表，权限取<b>并集</b>（任一规则允许读写则可读写、任一允许导出则可导出）；数据源本身的“只读”设置与“敏感列掩码”规则始终全局强制。</li>
               <li>管理员隐含拥有全部权限无需配置；「可导出」独立控制 CSV 导出；保存时仅原子更新有变更的数据源授权组。</li>
             </ul>
@@ -574,6 +642,18 @@ export default function PermsPanel() {
       </Alert>
 
       {permsQuery.isError && <Alert variant="destructive">加载权限数据失败：{(permsQuery.error as any)?.message || '未知错误'}</Alert>}
+
+      {/* 全部普通用户授权概览：置顶展示，可折叠、可查看更多 */}
+      {!permsQuery.isLoading && !permsQuery.isError && users.length > 0 && datasources.length > 0 && (
+        <PermsOverview
+          users={users}
+          datasources={datasources}
+          draft={draft}
+          selectedUserId={selectedUserId}
+          dirtyUserSet={dirtyUserSet}
+          onSelectUser={(id) => setSelectedUserId(id)}
+        />
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -666,58 +746,6 @@ export default function PermsPanel() {
         </div>
       )}
 
-      {/* Lightweight per-user overview (plain text, zero Radix mounts per cell) */}
-      {!permsQuery.isLoading && !permsQuery.isError && users.length > 0 && datasources.length > 0 && (
-        <div className="mt-2">
-          <div className="mb-2 text-xs font-semibold text-muted-foreground">全部普通用户授权概览（点击「配置」切换上方编辑对象）</div>
-          <div className="overflow-x-auto rounded-lg border bg-card/40">
-            <table className="w-full text-left text-xs" data-testid="perms-overview-table">
-              <thead>
-                <tr className="border-b bg-muted/40 text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">用户</th>
-                  <th className="px-3 py-2 font-medium">授权数据源数</th>
-                  <th className="px-3 py-2 font-medium">授权明细</th>
-                  <th className="px-3 py-2 font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => {
-                  const prefix = u.id + '|'
-                  const keys = Object.keys(draft).filter((k) => k.indexOf(prefix) === 0 && (draft[k] || []).length > 0)
-                  const summaries: string[] = []
-                  keys.slice(0, 4).forEach((k) => {
-                    const did = k.split('|')[1]
-                    const ds = datasources.filter((d) => d.id === did)[0]
-                    const list = draft[k] || []
-                    const label = ds ? ds.name : did
-                    if (list.length === 1) summaries.push(`${label}：${scopeText(list[0])}`)
-                    else summaries.push(`${label}：${list.length} 条规则（${list.map((s) => s.scope_type === 'connection' ? '整库' : s.scope_type === 'schema' ? 'Schema' : '表').filter((v, i, a) => a.indexOf(v) === i).join('+')}）`)
-                  })
-                  return (
-                    <tr key={u.id} className={cn('border-b last:border-0 hover:bg-accent/30', selectedUserId === u.id && 'bg-primary/5', !u.enabled && 'opacity-60')} data-testid={`perm-overview-row-${u.username}`}>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-foreground">{u.display_name || u.username}</div>
-                        <div className="font-mono text-[11px] text-muted-foreground">@{u.username}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        {keys.length} 个{dirtyUserSet.has(u.id) && <Badge variant="warning" className="ml-1.5 text-[10px]">未保存</Badge>}
-                      </td>
-                      <td className="max-w-[480px] truncate px-3 py-2 text-muted-foreground" title={summaries.join('；')}>
-                        {summaries.length > 0 ? summaries.join('；') + (keys.length > 4 ? ` 等 ${keys.length} 个数据源` : '') : '暂无授权'}
-                      </td>
-                      <td className="px-3 py-2">
-                        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setSelectedUserId(u.id)} data-testid={`perm-config-user-${u.username}`}>
-                          配置
-                        </Button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

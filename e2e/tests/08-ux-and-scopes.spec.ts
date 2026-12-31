@@ -454,7 +454,7 @@ test.describe('八项新需求：UI 体验、主题外观、嵌套圆角与细�
     // 先清空已有规则再加一条表级规则
     await page.getByTestId(`perm-ds-clear-${DS_NAME}`).click()
     await page.getByTestId(`perm-add-table-${DS_NAME}`).click()
-    await selectOption(page, `perm-scope-type-${DS_NAME}-0`, '指定某一张数据表')
+    await selectOption(page, `perm-scope-type-${DS_NAME}-0`, '表级：指定单张数据表')
     await page.getByTestId(`perm-schema-${DS_NAME}-0`).fill('public')
     await page.keyboard.press('Escape')
     await page.getByTestId(`perm-table-${DS_NAME}-0`).fill('t_orders')

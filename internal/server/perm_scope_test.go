@@ -164,3 +164,120 @@ func TestAuthorizeTableRuleAndNoRemoteLeak(t *testing.T) {
 		t.Fatalf("legacy replacement mismatch: %+v", legacyScopes)
 	}
 }
+
+func TestPermScopeColumnLevelGrant(t *testing.T) {
+	// 字段级授权：只开放指定字段，其余字段对普通用户不可见
+	s := newPermScopeSet(false, []*store.PermScope{
+		{ScopeType: "columns", SchemaName: "public", TableName: "t_orders", Columns: []string{"id", "amount"}, Permission: "read", CanExport: true},
+	})
+	if !s.HasAny() || !s.CanAccessSchema("public") {
+		t.Fatal("columns scope should grant schema access")
+	}
+	if perm, ce, ok := s.TablePermission("public", "t_orders"); !ok || perm != "read" || !ce {
+		t.Fatalf("columns scope perm mismatch: %s %v %v", perm, ce, ok)
+	}
+	if _, _, ok := s.TablePermission("public", "t_secret"); ok {
+		t.Fatal("columns scope must not grant other tables")
+	}
+	cols, restricted := s.VisibleColumns("public", "t_orders")
+	if !restricted || len(cols) != 2 || cols[0] != "amount" || cols[1] != "id" {
+		t.Fatalf("VisibleColumns mismatch: %v %v", cols, restricted)
+	}
+	if _, restricted := s.VisibleColumns("public", "t_other"); restricted {
+		t.Fatal("other tables must not be restricted")
+	}
+
+	// 整表授权覆盖字段限制（取并集语义：整表可见）
+	s2 := newPermScopeSet(false, []*store.PermScope{
+		{ScopeType: "columns", SchemaName: "public", TableName: "t_orders", Columns: []string{"id"}, Permission: "read"},
+		{ScopeType: "table", SchemaName: "public", TableName: "t_orders", Permission: "write"},
+	})
+	if _, restricted := s2.VisibleColumns("public", "t_orders"); restricted {
+		t.Fatal("table-level grant must lift column restriction")
+	}
+
+	// 字段列表为空的规则不生效
+	s3 := newPermScopeSet(false, []*store.PermScope{
+		{ScopeType: "columns", SchemaName: "public", TableName: "t_orders", Permission: "read"},
+	})
+	if s3.HasAny() {
+		t.Fatal("columns scope without columns must be ignored")
+	}
+}
+
+func TestPutPermsRejectsEmptyColumnScope(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DBFile = filepath.Join(t.TempDir(), "ds.db")
+	st, err := store.Open(cfg.DBFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u := &store.User{ID: store.NewID(), Username: "bob", PasswordHash: "x", DisplayName: "Bob", Role: "user", Enabled: true}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	ds := &store.Datasource{
+		ID: store.NewID(), Name: "列级授权库", Driver: "postgres", Host: "127.0.0.1", Port: 59998,
+		Database: "db", Username: "u", PasswordEnc: []byte{1, 2, 3}, Options: map[string]any{}, Enabled: true,
+	}
+	if err := st.CreateDatasource(ctx, ds); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, st, fstest.MapFS{})
+	defer srv.Close()
+	admin := &store.User{ID: store.NewID(), Username: "admin", Role: "admin", Enabled: true}
+
+	doPut := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("PUT", "/api/admin/permissions", bytes.NewBufferString(body)).
+			WithContext(context.WithValue(context.Background(), ctxUser, admin))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.handlePutPerms(rec, req)
+		return rec
+	}
+
+	// 空字段列表必须被拒绝
+	bad := doPut(`{"grants":[{"user_id":"` + u.ID + `","datasource_id":"` + ds.ID + `","scopes":[
+	  {"scope_type":"columns","schema_name":"public","table_name":"t_orders","columns":[],"permission":"read"}
+	]}]}`)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty columns, got %d %s", bad.Code, bad.Body.String())
+	}
+	scopes, _ := st.ListUserDatasourcePermScopes(ctx, u.ID, ds.ID)
+	if len(scopes) != 0 {
+		t.Fatalf("rejected PUT must not persist scopes: %+v", scopes)
+	}
+
+	// 合法字段列表保存成功并可读回
+	ok := doPut(`{"grants":[{"user_id":"` + u.ID + `","datasource_id":"` + ds.ID + `","scopes":[
+	  {"scope_type":"columns","schema_name":"public","table_name":"t_orders","columns":["id","amount"],"permission":"read","can_export":true}
+	]}]}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", ok.Code, ok.Body.String())
+	}
+	scopes, _ = st.ListUserDatasourcePermScopes(ctx, u.ID, ds.ID)
+	if len(scopes) != 1 || scopes[0].ScopeType != "columns" || len(scopes[0].Columns) != 2 {
+		t.Fatalf("columns scope not persisted: %+v", scopes)
+	}
+
+	// 同一张表的多条字段级规则应合并为一条，字段取并集
+	merged := doPut(`{"grants":[{"user_id":"` + u.ID + `","datasource_id":"` + ds.ID + `","scopes":[
+	  {"scope_type":"columns","schema_name":"public","table_name":"t_orders","columns":["id"],"permission":"read"},
+	  {"scope_type":"columns","schema_name":"public","table_name":"t_orders","columns":["amount","status"],"permission":"write","can_export":true}
+	]}]}`)
+	if merged.Code != http.StatusOK {
+		t.Fatalf("expected 200 for merged columns, got %d %s", merged.Code, merged.Body.String())
+	}
+	scopes, _ = st.ListUserDatasourcePermScopes(ctx, u.ID, ds.ID)
+	if len(scopes) != 1 {
+		t.Fatalf("expected 1 merged scope, got %d: %+v", len(scopes), scopes)
+	}
+	if len(scopes[0].Columns) != 3 || scopes[0].Permission != "write" || !scopes[0].CanExport {
+		t.Fatalf("merged columns scope mismatch: %+v", scopes[0])
+	}
+}

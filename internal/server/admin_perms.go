@@ -98,6 +98,32 @@ func validScopeTargetName(v string) bool {
 	return true
 }
 
+// mergeColumnScopes 合并指向同一张表的多个字段级规则，字段取并集、权限取更高。
+func mergeColumnScopes(scopes []store.PermScope) []store.PermScope {
+	out := make([]store.PermScope, 0, len(scopes))
+	idx := map[string]int{}
+	for _, sp := range scopes {
+		if sp.ScopeType != ScopeColumns {
+			out = append(out, sp)
+			continue
+		}
+		key := sp.ScopeType + "|" + sp.SchemaName + "|" + sp.TableName
+		if i, ok := idx[key]; ok {
+			out[i].Columns = store.NormalizeColumnList(append(out[i].Columns, sp.Columns...))
+			if sp.Permission == "write" {
+				out[i].Permission = "write"
+			}
+			if sp.CanExport {
+				out[i].CanExport = true
+			}
+			continue
+		}
+		idx[key] = len(out)
+		out = append(out, sp)
+	}
+	return out
+}
+
 func (s *Server) handlePutPerms(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Grants  []permGrantGroup `json:"grants"`
@@ -192,13 +218,14 @@ func (s *Server) handlePutPerms(w http.ResponseWriter, r *http.Request) {
 			if st == "" {
 				st = ScopeConnection
 			}
-			if st != ScopeConnection && st != ScopeSchema && st != ScopeTable {
-				writeErr(w, r, http.StatusBadRequest, "validation_failed", "授权范围粒度只能是 整个连接 / 指定模式 / 指定表")
+			if st != ScopeConnection && st != ScopeSchema && st != ScopeTable && st != ScopeColumns {
+				writeErr(w, r, http.StatusBadRequest, "validation_failed", "授权范围粒度只能是 整个连接 / 指定模式 / 指定表 / 指定表+指定字段")
 				return
 			}
 			ns := store.PermScope{
 				UserID: g.UserID, DatasourceID: g.DatasourceID, ScopeType: st,
 				SchemaName: strings.TrimSpace(sp.SchemaName), TableName: strings.TrimSpace(sp.TableName),
+				Columns:    sp.Columns,
 				Permission: p, CanExport: sp.CanExport,
 			}
 			switch st {
@@ -208,17 +235,38 @@ func (s *Server) handlePutPerms(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				ns.TableName = ""
+				ns.Columns = nil
 			case ScopeTable:
 				if !validScopeTargetName(ns.SchemaName) || !validScopeTargetName(ns.TableName) {
 					writeErr(w, r, http.StatusBadRequest, "validation_failed", "按表授权时模式名和表名不能为空且不超过 128 字符")
 					return
 				}
+				ns.Columns = nil
+			case ScopeColumns:
+				if !validScopeTargetName(ns.SchemaName) || !validScopeTargetName(ns.TableName) {
+					writeErr(w, r, http.StatusBadRequest, "validation_failed", "按字段授权时模式名和表名不能为空且不超过 128 字符")
+					return
+				}
+				ns.Columns = store.NormalizeColumnList(ns.Columns)
+				if len(ns.Columns) == 0 {
+					writeErr(w, r, http.StatusBadRequest, "validation_failed", "按字段授权时至少需要勾选一个字段")
+					return
+				}
+				for _, c := range ns.Columns {
+					if !validScopeTargetName(c) {
+						writeErr(w, r, http.StatusBadRequest, "validation_failed", "字段名称不能为空且不超过 128 字符")
+						return
+					}
+				}
 			default:
 				ns.SchemaName = ""
 				ns.TableName = ""
+				ns.Columns = nil
 			}
 			ng.Scopes = append(ng.Scopes, ns)
 		}
+		// 同一张表的多个「指定字段」规则合并为一条，字段取并集（与权限并集语义一致）
+		ng.Scopes = mergeColumnScopes(ng.Scopes)
 		normGroups = append(normGroups, ng)
 	}
 

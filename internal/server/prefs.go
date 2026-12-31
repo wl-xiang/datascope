@@ -12,7 +12,7 @@ func prefDTO(p *store.TablePref) map[string]any {
 	if p == nil {
 		return map[string]any{
 			"default_sort_column": "", "default_sort_dir": "", "columns_visible": nil,
-			"column_widths": map[string]int{}, "last_filters": nil,
+			"column_widths": map[string]int{}, "header_display": "default", "last_filters": nil,
 		}
 	}
 	var lastFilters any
@@ -26,9 +26,14 @@ func prefDTO(p *store.TablePref) map[string]any {
 	if widths == nil {
 		widths = map[string]int{}
 	}
+	header := strings.TrimSpace(p.HeaderDisplay)
+	if header == "" {
+		header = "default"
+	}
 	return map[string]any{
 		"default_sort_column": p.DefaultSortColumn, "default_sort_dir": p.DefaultSortDir,
-		"columns_visible": p.ColumnsVisible, "column_widths": widths, "last_filters": lastFilters,
+		"columns_visible": p.ColumnsVisible, "column_widths": widths,
+		"header_display": header, "last_filters": lastFilters,
 	}
 }
 
@@ -59,6 +64,7 @@ func (s *Server) handlePutPref(w http.ResponseWriter, r *http.Request) {
 		DefaultSortDir    string         `json:"default_sort_dir"`
 		ColumnsVisible    *[]string      `json:"columns_visible"`
 		ColumnWidths      map[string]int `json:"column_widths"`
+		HeaderDisplay     string         `json:"header_display"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, r, http.StatusBadRequest, "bad_request", "请求格式无效")
@@ -74,6 +80,11 @@ func (s *Server) handlePutPref(w http.ResponseWriter, r *http.Request) {
 		req.DefaultSortDir = ""
 	} else if req.DefaultSortDir == "" {
 		req.DefaultSortDir = "asc"
+	}
+	header, ok := normalizeHeaderDisplay(req.HeaderDisplay)
+	if !ok {
+		writeErr(w, r, http.StatusBadRequest, "validation_failed", "表头显示配置无效（仅支持 name/comment/type 组合或 default）")
+		return
 	}
 	ctx := r.Context()
 	if req.DefaultSortColumn != "" {
@@ -110,6 +121,7 @@ func (s *Server) handlePutPref(w http.ResponseWriter, r *http.Request) {
 	}
 	p.DefaultSortColumn = req.DefaultSortColumn
 	p.DefaultSortDir = req.DefaultSortDir
+	p.HeaderDisplay = header
 	if req.ColumnsVisible != nil {
 		vis := dedupeStrings(*req.ColumnsVisible)
 		p.ColumnsVisible = vis
@@ -122,6 +134,43 @@ func (s *Server) handlePutPref(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeData(w, map[string]any{"ok": true})
+}
+
+// normalizeHeaderDisplay 校验并规范化表头显示配置（name/comment/type 片段组合或 default）。
+func normalizeHeaderDisplay(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "default") {
+		return "default", true
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, 3)
+	hasName, hasComment := false, false
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.ToLower(strings.TrimSpace(part))
+		switch part {
+		case "name", "comment", "type":
+		default:
+			return "", false
+		}
+		if part == "name" {
+			hasName = true
+		}
+		if part == "comment" {
+			hasComment = true
+		}
+		if !seen[part] {
+			seen[part] = true
+			out = append(out, part)
+		}
+	}
+	if len(out) == 0 {
+		return "", false
+	}
+	// 字段名与字段注释至少保留一项
+	if !hasName && !hasComment {
+		return "", false
+	}
+	return strings.Join(out, ","), true
 }
 
 func dedupeStrings(in []string) []string {

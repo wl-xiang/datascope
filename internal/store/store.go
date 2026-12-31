@@ -753,6 +753,7 @@ type TablePref struct {
 	DefaultSortDir    string          `json:"default_sort_dir"`
 	ColumnsVisible    []string        `json:"columns_visible"`
 	ColumnWidths      map[string]int  `json:"column_widths"`
+	HeaderDisplay     string          `json:"header_display"`
 	LastFilters       json.RawMessage `json:"last_filters"`
 	CreatedAt         string          `json:"-"`
 	UpdatedAt         string          `json:"-"`
@@ -760,9 +761,9 @@ type TablePref struct {
 
 func (s *Store) GetPref(ctx context.Context, userID, dsID, schema, table string) (*TablePref, error) {
 	var p TablePref
-	var sortCol, sortDir, colsVis, widths, filters sql.NullString
-	err := s.DB.QueryRowContext(ctx, `SELECT default_sort_column,default_sort_dir,columns_visible,column_widths,last_filters,created_at,updated_at FROM table_preferences WHERE user_id=? AND datasource_id=? AND schema_name=? AND table_name=?`,
-		userID, dsID, schema, table).Scan(&sortCol, &sortDir, &colsVis, &widths, &filters, &p.CreatedAt, &p.UpdatedAt)
+	var sortCol, sortDir, colsVis, widths, filters, hdr sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT default_sort_column,default_sort_dir,columns_visible,column_widths,header_display,last_filters,created_at,updated_at FROM table_preferences WHERE user_id=? AND datasource_id=? AND schema_name=? AND table_name=?`,
+		userID, dsID, schema, table).Scan(&sortCol, &sortDir, &colsVis, &widths, &hdr, &filters, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -772,6 +773,10 @@ func (s *Store) GetPref(ctx context.Context, userID, dsID, schema, table string)
 	p.UserID, p.DatasourceID, p.SchemaName, p.TableName = userID, dsID, schema, table
 	p.DefaultSortColumn = sortCol.String
 	p.DefaultSortDir = sortDir.String
+	p.HeaderDisplay = strings.TrimSpace(hdr.String)
+	if p.HeaderDisplay == "" {
+		p.HeaderDisplay = "default"
+	}
 	if colsVis.Valid && colsVis.String != "" {
 		_ = json.Unmarshal([]byte(colsVis.String), &p.ColumnsVisible)
 	}
@@ -796,15 +801,20 @@ func (s *Store) SavePrefFields(ctx context.Context, p *TablePref) error {
 		widths = string(b)
 	}
 	now := Now()
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO table_preferences(user_id,datasource_id,schema_name,table_name,default_sort_column,default_sort_dir,columns_visible,column_widths,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)
+	header := strings.TrimSpace(p.HeaderDisplay)
+	if header == "" {
+		header = "default"
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO table_preferences(user_id,datasource_id,schema_name,table_name,default_sort_column,default_sort_dir,columns_visible,column_widths,header_display,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(user_id,datasource_id,schema_name,table_name) DO UPDATE SET
 			default_sort_column=excluded.default_sort_column,
 			default_sort_dir=excluded.default_sort_dir,
 			columns_visible=COALESCE(excluded.columns_visible, table_preferences.columns_visible),
 			column_widths=COALESCE(excluded.column_widths, table_preferences.column_widths),
+			header_display=excluded.header_display,
 			updated_at=excluded.updated_at`,
-		p.UserID, p.DatasourceID, p.SchemaName, p.TableName, p.DefaultSortColumn, p.DefaultSortDir, colsVis, widths, now, now)
+		p.UserID, p.DatasourceID, p.SchemaName, p.TableName, p.DefaultSortColumn, p.DefaultSortDir, colsVis, widths, header, now, now)
 	return err
 }
 

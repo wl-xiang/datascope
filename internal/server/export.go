@@ -53,6 +53,34 @@ func csvCell(col dbx.Column, v any) string {
 	}
 }
 
+// filterSummaryZh 生成筛选条件的中文摘要，用于在导出文件中保留筛选条件说明。
+func filterSummaryZh(filters []dbx.Filter) string {
+	if len(filters) == 0 {
+		return ""
+	}
+	labels := map[string]string{
+		"eq": "等于", "ne": "不等于", "gt": "大于", "gte": "大于等于", "lt": "小于", "lte": "小于等于",
+		"between": "区间", "is_null": "为空", "not_null": "不为空", "contains": "包含", "not_contains": "不包含",
+		"starts_with": "开头是", "ends_with": "结尾是", "before": "早于", "after": "晚于",
+	}
+	parts := make([]string, 0, len(filters))
+	for _, f := range filters {
+		op := labels[f.Op]
+		if op == "" {
+			op = f.Op
+		}
+		switch f.Op {
+		case "is_null", "not_null":
+			parts = append(parts, fmt.Sprintf("%s %s", f.Column, op))
+		case "between":
+			parts = append(parts, fmt.Sprintf("%s %s %v ~ %v", f.Column, op, f.Value, f.Value2))
+		default:
+			parts = append(parts, fmt.Sprintf("%s %s %v", f.Column, op, f.Value))
+		}
+	}
+	return strings.Join(parts, "，")
+}
+
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.resolveData(w, r, false, true)
 	if !ok {
@@ -189,6 +217,10 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	if exported >= maxRows {
 		_ = cw.Write([]string{fmt.Sprintf("# 导出已达到上限 %d 行，后续数据未导出", maxRows)})
+	}
+	// 保留筛选条件：在导出文件末尾追加一行注释，记录本次导出的筛选条件
+	if summary := filterSummaryZh(prepFilters); summary != "" {
+		_ = cw.Write([]string{fmt.Sprintf("# 导出筛选条件：%s", summary)})
 	}
 	cw.Flush()
 	filterSummary, _ := json.Marshal(filters)

@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"datascope/internal/store"
@@ -12,6 +13,8 @@ const (
 	ScopeConnection = "connection"
 	ScopeSchema     = "schema"
 	ScopeTable      = "table"
+	// ScopeColumns 限定某张表只开放指定字段（字段级授权）。
+	ScopeColumns = "columns"
 )
 
 // permScopeSet holds the effective authorization scope rules of one user on one datasource.
@@ -40,7 +43,13 @@ func newPermScopeSet(admin bool, scopes []*store.PermScope) *permScopeSet {
 		if cp.ScopeType == ScopeTable && (cp.SchemaName == "" || cp.TableName == "") {
 			continue
 		}
-		if cp.ScopeType != ScopeConnection && cp.ScopeType != ScopeSchema && cp.ScopeType != ScopeTable {
+		if cp.ScopeType == ScopeColumns {
+			// 字段级授权必须同时给出表与至少一个字段
+			if cp.SchemaName == "" || cp.TableName == "" || len(cp.Columns) == 0 {
+				continue
+			}
+		}
+		if cp.ScopeType != ScopeConnection && cp.ScopeType != ScopeSchema && cp.ScopeType != ScopeTable && cp.ScopeType != ScopeColumns {
 			continue
 		}
 		s.scopes = append(s.scopes, &cp)
@@ -64,7 +73,7 @@ func (s *permScopeSet) CanAccessSchema(schema string) bool {
 		switch sp.ScopeType {
 		case ScopeConnection:
 			return true
-		case ScopeSchema, ScopeTable:
+		case ScopeSchema, ScopeTable, ScopeColumns:
 			if sp.SchemaName == schema {
 				return true
 			}
@@ -104,7 +113,7 @@ func (s *permScopeSet) TablePermission(schema, table string) (perm string, canEx
 			match = true
 		case ScopeSchema:
 			match = sp.SchemaName == schema
-		case ScopeTable:
+		case ScopeTable, ScopeColumns:
 			match = sp.SchemaName == schema && sp.TableName == table
 		}
 		if !match {
@@ -125,6 +134,46 @@ func (s *permScopeSet) TablePermission(schema, table string) (perm string, canEx
 		perm = "read"
 	}
 	return perm, canExport, true
+}
+
+// VisibleColumns 返回字段级授权下某张表允许访问的字段集合。
+// restricted=false 表示该表不受字段限制（整表可见）。
+func (s *permScopeSet) VisibleColumns(schema, table string) (cols []string, restricted bool) {
+	if s == nil || s.admin {
+		return nil, false
+	}
+	set := map[string]bool{}
+	for _, sp := range s.scopes {
+		switch sp.ScopeType {
+		case ScopeConnection:
+			return nil, false
+		case ScopeSchema:
+			if sp.SchemaName == schema {
+				return nil, false
+			}
+		case ScopeTable:
+			if sp.SchemaName == schema && sp.TableName == table {
+				return nil, false
+			}
+		case ScopeColumns:
+			if sp.SchemaName != schema || sp.TableName != table {
+				continue
+			}
+			restricted = true
+			for _, c := range sp.Columns {
+				set[c] = true
+			}
+		}
+	}
+	if !restricted {
+		return nil, false
+	}
+	out := make([]string, 0, len(set))
+	for c := range set {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out, true
 }
 
 func (s *permScopeSet) MaxPermission() string {
@@ -178,7 +227,7 @@ func (s *permScopeSet) fingerprint() string {
 	}
 	var b strings.Builder
 	for _, sp := range s.scopes {
-		fmt.Fprintf(&b, "%s:%s:%s:%s:%t;", sp.ScopeType, sp.SchemaName, sp.TableName, sp.Permission, sp.CanExport)
+		fmt.Fprintf(&b, "%s:%s:%s:%s:%t:%s;", sp.ScopeType, sp.SchemaName, sp.TableName, sp.Permission, sp.CanExport, strings.Join(sp.Columns, ","))
 	}
 	return b.String()
 }
@@ -208,12 +257,18 @@ func (a *access) authorizeTableRule(schema, table string, needWrite, needExport 
 	return nil
 }
 
-func scopeTargetLabel(scopeType, schema, table string) string {
-	switch scopeType {
+func scopeTargetLabel(sp *store.PermScope) string {
+	switch sp.ScopeType {
 	case ScopeSchema:
-		return fmt.Sprintf("模式 %s", schema)
+		return fmt.Sprintf("模式 %s", sp.SchemaName)
 	case ScopeTable:
-		return fmt.Sprintf("表 %s.%s", schema, table)
+		return fmt.Sprintf("表 %s.%s", sp.SchemaName, sp.TableName)
+	case ScopeColumns:
+		cols := strings.Join(sp.Columns, "、")
+		if len(cols) > 60 {
+			cols = cols[:60] + "…"
+		}
+		return fmt.Sprintf("表 %s.%s（指定字段：%s）", sp.SchemaName, sp.TableName, cols)
 	default:
 		return "整个连接"
 	}
@@ -231,7 +286,7 @@ func permGroupSummary(scopes []*store.PermScope) string {
 			continue
 		}
 		txt := permZh(cp.Permission, cp.CanExport)
-		parts = append(parts, fmt.Sprintf("%s：%s", scopeTargetLabel(cp.ScopeType, cp.SchemaName, cp.TableName), txt))
+		parts = append(parts, fmt.Sprintf("%s：%s", scopeTargetLabel(&cp), txt))
 	}
 	if len(parts) == 0 {
 		return "无权限"

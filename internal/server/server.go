@@ -132,6 +132,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/audit-logs", s.withAdmin(s.handleAuditLogs))
 
 	m.HandleFunc("GET /api/datasources", s.withAuth(s.handleListDatasources))
+	m.HandleFunc("GET /api/datasources/search", s.withAuth(s.handleSearchTables))
 	m.HandleFunc("GET /api/datasources/{id}/schemas", s.withAuth(s.handleSchemas))
 	m.HandleFunc("GET /api/datasources/{id}/tables", s.withAuth(s.handleTables))
 	m.HandleFunc("GET /api/datasources/{id}/tables/{schema}/{table}/columns", s.withAuth(s.handleColumns))

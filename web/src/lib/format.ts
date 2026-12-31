@@ -3,6 +3,8 @@ import type { Column, ColumnKind, Filter } from './types'
 export interface OpDef {
   value: string
   label: string
+  // symbol 是该条件的数学符号（如 >=、<=），仅用于界面提示，不参与无障碍名称计算。
+  symbol?: string
 }
 
 const STRING_OPS: OpDef[] = [
@@ -10,37 +12,37 @@ const STRING_OPS: OpDef[] = [
   { value: 'ends_with', label: '结尾是' },
   { value: 'contains', label: '包含' },
   { value: 'not_contains', label: '不包含' },
-  { value: 'eq', label: '等于' },
-  { value: 'ne', label: '不等于' },
+  { value: 'eq', label: '等于', symbol: '=' },
+  { value: 'ne', label: '不等于', symbol: '!=' },
   { value: 'is_null', label: '为空' },
   { value: 'not_null', label: '不为空' },
 ]
 
 const NUMBER_OPS: OpDef[] = [
-  { value: 'eq', label: '等于' },
-  { value: 'ne', label: '不等于' },
-  { value: 'gt', label: '大于' },
-  { value: 'gte', label: '大于等于' },
-  { value: 'lt', label: '小于' },
-  { value: 'lte', label: '小于等于' },
-  { value: 'between', label: '区间' },
+  { value: 'eq', label: '等于', symbol: '=' },
+  { value: 'ne', label: '不等于', symbol: '!=' },
+  { value: 'gt', label: '大于', symbol: '>' },
+  { value: 'gte', label: '大于等于', symbol: '>=' },
+  { value: 'lt', label: '小于', symbol: '<' },
+  { value: 'lte', label: '小于等于', symbol: '<=' },
+  { value: 'between', label: '区间', symbol: '~' },
   { value: 'is_null', label: '为空' },
   { value: 'not_null', label: '不为空' },
 ]
 
 const DATE_OPS: OpDef[] = [
-  { value: 'eq', label: '等于' },
-  { value: 'gte', label: '大于等于' },
-  { value: 'lte', label: '小于等于' },
-  { value: 'before', label: '早于' },
-  { value: 'after', label: '晚于' },
-  { value: 'between', label: '区间' },
+  { value: 'eq', label: '等于', symbol: '=' },
+  { value: 'gte', label: '大于等于', symbol: '>=' },
+  { value: 'lte', label: '小于等于', symbol: '<=' },
+  { value: 'before', label: '早于', symbol: '<' },
+  { value: 'after', label: '晚于', symbol: '>' },
+  { value: 'between', label: '区间', symbol: '~' },
   { value: 'is_null', label: '为空' },
   { value: 'not_null', label: '不为空' },
 ]
 
 const BOOL_OPS: OpDef[] = [
-  { value: 'eq', label: '等于' },
+  { value: 'eq', label: '等于', symbol: '=' },
   { value: 'is_null', label: '为空' },
   { value: 'not_null', label: '不为空' },
 ]
@@ -68,8 +70,88 @@ export function opLabel(op: string): string {
   return found ? found.label : op
 }
 
+// opSymbol 返回条件的数学符号（如 >=、<=），没有对应符号时返回空串。
+export function opSymbol(op: string): string {
+  const all = [...STRING_OPS, ...NUMBER_OPS, ...DATE_OPS, ...BOOL_OPS]
+  const found = all.filter((o) => o.value === op)[0]
+  return (found && found.symbol) || ''
+}
+
 export function needsValue(op: string): boolean {
   return op !== 'is_null' && op !== 'not_null'
+}
+
+/** 表头显示内容配置：字段名 / 字段注释 / 字段类型提示 */
+export interface HeaderParts {
+  name: boolean
+  comment: boolean
+  type: boolean
+}
+
+export const DEFAULT_HEADER_PARTS: HeaderParts = { name: true, comment: true, type: true }
+
+/** parseHeaderParts 解析服务端保存的表头显示配置（default 表示默认组合）。 */
+export function parseHeaderParts(raw: string | undefined | null): HeaderParts {
+  const s = (raw || '').trim().toLowerCase()
+  if (!s || s === 'default') return { ...DEFAULT_HEADER_PARTS }
+  const out: HeaderParts = { name: false, comment: false, type: false }
+  s.split(',').forEach((part) => {
+    const k = part.trim()
+    if (k === 'name') out.name = true
+    else if (k === 'comment') out.comment = true
+    else if (k === 'type') out.type = true
+  })
+  // 字段名与字段注释至少保留一项，否则回退到默认组合
+  if (!out.name && !out.comment) return { ...DEFAULT_HEADER_PARTS }
+  return out
+}
+
+/** formatHeaderParts 把表头显示配置序列化为服务端可存储的字符串。 */
+export function formatHeaderParts(parts: HeaderParts): string {
+  const out: string[] = []
+  if (parts.name) out.push('name')
+  if (parts.comment) out.push('comment')
+  if (parts.type) out.push('type')
+  return out.length > 0 ? out.join(',') : 'default'
+}
+
+/** colTypeText 返回字段的完整类型描述，如 VARCHAR2(128)、NUMBER(10,2)。 */
+export function colTypeText(col: Column): string {
+  const t = (col.data_type || '').trim()
+  if (col.kind === 'number' && col.precision > 0) {
+    return col.scale > 0 ? `${t}(${col.precision},${col.scale})` : `${t}(${col.precision})`
+  }
+  if (!t && col.length > 0 && col.kind === 'string') return `VARCHAR(${col.length})`
+  return t || (col.kind || '')
+}
+
+export interface HeaderText {
+  primary: string
+  secondary: string
+  typeText: string
+  /** true 表示三项全选、空间不足，字段类型改用悬停提示展示 */
+  typeInTooltip: boolean
+}
+
+/**
+ * buildHeaderText 按显示配置生成表头主行与副行文本。
+ * 表头最多容纳两项：三项全选时字段类型改为悬停提示；
+ * 主行优先级为「字段注释 → 字段名 → 字段类型」。
+ */
+export function buildHeaderText(col: Column, parts: HeaderParts): HeaderText {
+  const comment = (col.display_name || col.label || '').trim()
+  const name = col.name || ''
+  const typeText = colTypeText(col)
+  const selected = [parts.name, parts.comment, parts.type].filter(Boolean).length
+  // 三项全选时表头放不下，字段类型退化为悬停提示
+  const inlineType = parts.type && selected < 3
+  const items: string[] = []
+  if (parts.comment && comment) items.push(comment)
+  if (parts.name && name) items.push(name)
+  if (inlineType) items.push(typeText)
+  const primary = items[0] || name || typeText
+  const secondary = items[1] && items[1] !== primary ? items[1] : ''
+  return { primary, secondary, typeText, typeInTooltip: parts.type && !inlineType }
 }
 
 export function isIntegerColumn(col: Column): boolean {

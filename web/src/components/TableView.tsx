@@ -6,7 +6,7 @@ import { useEditStore } from '../store/editStore'
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter,
   AlertDialogCancel, AlertDialogAction, AlertDialogTrigger,
-  Alert, Badge, Button, Checkbox, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
+  Alert, Badge, Button, Checkbox, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
   Popover, PopoverTrigger, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   Tooltip, TooltipTrigger, TooltipContent, Spinner, cn, Input,
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -15,11 +15,15 @@ import { toastError, toastSuccess } from './toast'
 import FilterBuilder from './FilterBuilder'
 import EditDrawer from './EditDrawer'
 import ExportDialog from './ExportDialog'
-import { copyValueFor, displayFilterChip, formatCell, isIntegerColumn } from '../lib/format'
+import {
+  copyValueFor, displayFilterChip, formatCell, isIntegerColumn,
+  buildHeaderText, parseHeaderParts, formatHeaderParts, DEFAULT_HEADER_PARTS, HeaderParts,
+} from '../lib/format'
 import { copyText } from '../lib/clipboard'
 import {
   AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Columns3, Copy, Download, Filter as FilterIcon,
   Pencil, Plus, RefreshCw, RotateCcw, Trash2, ArrowDownAZ, X, ShieldOff, EyeOff, SlidersHorizontal, Check,
+  Maximize2, Type, Info,
 } from 'lucide-react'
 
 function normalizePref(p: TablePref | null | undefined): TablePref {
@@ -28,6 +32,7 @@ function normalizePref(p: TablePref | null | undefined): TablePref {
     default_sort_dir: ((p && p.default_sort_dir) || '') as any,
     columns_visible: p && p.columns_visible ? p.columns_visible : null,
     column_widths: (p && p.column_widths) || {},
+    header_display: (p && p.header_display) || 'default',
     last_filters: p && Array.isArray(p.last_filters) ? p.last_filters : null,
   }
 }
@@ -38,6 +43,7 @@ function prefPayload(p: TablePref): Partial<TablePref> {
     default_sort_dir: (p.default_sort_dir || '') as TablePref['default_sort_dir'],
     columns_visible: p.columns_visible,
     column_widths: p.column_widths || {},
+    header_display: p.header_display || 'default',
   }
 }
 
@@ -209,6 +215,23 @@ export default function TableView({
     setSelected(new Set())
   }, [page, pageSize, JSON.stringify(sorts), JSON.stringify(appliedFilters)])
 
+  /* ---------- 表格可视宽度：空状态按钮需固定在可见区域中央 ---------- */
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [viewportW, setViewportW] = useState(0)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const update = () => setViewportW(el.clientWidth)
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   /* ---------- edit store ---------- */
   const editsMap = useEditStore((s) => s.edits)
   const deletesMap = useEditStore((s) => s.deletes)
@@ -247,6 +270,7 @@ export default function TableView({
   // 列显隐待应用状态（null = 与已保存一致）
   const [pendingVisible, setPendingVisible] = useState<string[] | null>(null)
   const [colsOpen, setColsOpen] = useState(false)
+  const [hdrOpen, setHdrOpen] = useState(false)
 
   /* ---------- derived ---------- */
   const allNames = columns.map((c) => c.name)
@@ -385,6 +409,33 @@ export default function TableView({
 
   function resetColumns() {
     setPendingVisible(null)
+  }
+
+  /* ---------- 表头显示内容（字段名 / 字段注释 / 字段类型提示） ---------- */
+  const headerParts: HeaderParts = useMemo(
+    () => parseHeaderParts(pref && pref.header_display),
+    [pref && pref.header_display]
+  )
+  const headerIsDefault = !pref || !pref.header_display || pref.header_display === 'default'
+  const headerSelectedCount = [headerParts.name, headerParts.comment, headerParts.type].filter(Boolean).length
+  const headerPartsText = headerSelectedCount === 3
+    ? '字段名 + 字段注释（类型悬停提示）'
+    : ([
+      headerParts.name ? '字段名' : '',
+      headerParts.comment ? '字段注释' : '',
+      headerParts.type ? '字段类型' : '',
+    ].filter(Boolean).join(' + ') || '默认')
+
+  async function applyHeaderParts(next: HeaderParts) {
+    if (!next.name && !next.comment) {
+      toastError('字段名与字段注释至少需要保留一项')
+      return
+    }
+    await updatePref((p) => ({ ...p, header_display: formatHeaderParts(next) }), 'now')
+  }
+
+  function toggleHeaderPart(key: keyof HeaderParts) {
+    void applyHeaderParts({ ...headerParts, [key]: !headerParts[key] })
   }
 
   /* ---------- cell copy ---------- */
@@ -636,6 +687,67 @@ export default function TableView({
               </DropdownMenuContent>
             </DropdownMenu>
 
+            <DropdownMenu open={hdrOpen} onOpenChange={setHdrOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="btn-header-display" disabled={columns.length === 0} title="配置表头显示内容：字段名、字段注释与字段类型提示">
+                  <Type className="h-3.5 w-3.5" />表头显示
+                  {!headerIsDefault && (
+                    <span className="ml-0.5 rounded-full bg-primary/15 px-1.5 text-[10px] text-primary" data-testid="hdr-custom-badge">自定义</span>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64 overflow-hidden p-0">
+                <div className="p-1">
+                  <DropdownMenuItem
+                    data-testid="hdr-preset-default"
+                    onSelect={(e) => { e.preventDefault(); void applyHeaderParts({ ...DEFAULT_HEADER_PARTS }) }}
+                  >
+                    <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', headerIsDefault ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+                      {headerIsDefault && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <span className="truncate flex-1">默认（字段名 + 字段注释 + 类型提示）</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    data-testid="hdr-part-name"
+                    onSelect={(e) => { e.preventDefault(); toggleHeaderPart('name') }}
+                  >
+                    <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', headerParts.name ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+                      {headerParts.name && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <span className="truncate flex-1">字段名（原始字段名）</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="hdr-part-comment"
+                    onSelect={(e) => { e.preventDefault(); toggleHeaderPart('comment') }}
+                  >
+                    <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', headerParts.comment ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+                      {headerParts.comment && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <span className="truncate flex-1">字段注释（显示名 / 备注）</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="hdr-part-type"
+                    onSelect={(e) => { e.preventDefault(); toggleHeaderPart('type') }}
+                  >
+                    <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', headerParts.type ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+                      {headerParts.type && <Check className="h-3 w-3" strokeWidth={3} />}
+                    </span>
+                    <span className="truncate flex-1">字段类型（空间不足时以悬停提示显示）</span>
+                  </DropdownMenuItem>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t px-2 py-1.5">
+                  <span className="truncate text-[11px] text-muted-foreground" data-testid="hdr-summary">
+                    当前：{headerPartsText}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-muted-foreground/80">按表记忆</span>
+                </div>
+                <div className="border-t px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
+                  字段名与字段注释至少保留一项；两项同时勾选时直接显示，三项全选时字段类型改为悬停提示。
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             <Popover open={defaultSortOpen} onOpenChange={openDefaultSort}>
               <PopoverTrigger asChild>
                 <Button variant="outline" size="sm" data-testid="btn-default-sort" disabled={columns.length === 0}>
@@ -794,7 +906,7 @@ export default function TableView({
       </div>
 
       {/* data table */}
-      <div className="relative flex-1 overflow-auto ds-scroll" style={{ paddingBottom: pendingTotal > 0 ? 92 : 0 }}>
+      <div ref={scrollRef} className="relative flex-1 overflow-auto ds-scroll" style={{ paddingBottom: pendingTotal > 0 ? 92 : 0 }}>
         {columnsQuery.isError && (
           <div className="p-6">
             <Alert variant="destructive">加载表结构失败：{(columnsQuery.error as any)?.message || '未知错误'}</Alert>
@@ -838,6 +950,7 @@ export default function TableView({
                     const cur = sorts.filter((s) => s.column === col.name)[0]
                     const isDefaultSorted = !cur && sorts.length === 0 && data && data.default_sort_applied && data.sorts && data.sorts.some((s) => s.column === col.name && s.dir === (defaultSort ? defaultSort.dir : ''))
                     const sortable = !col.masked && col.kind !== 'binary'
+                    const hdr = buildHeaderText(col, headerParts)
                     return (
                       <th
                         key={col.name}
@@ -849,7 +962,24 @@ export default function TableView({
                         <div className="flex items-center gap-1 min-w-0">
                           {col.primary_key && <span className="text-[10px] text-amber-500" title="主键">PK</span>}
                           {col.masked && <EyeOff className="h-3 w-3 shrink-0 text-muted-foreground" />}
-                          <span className="truncate flex-1 font-semibold">{col.display_name || col.label || col.name}</span>
+                          {hdr.typeInTooltip ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="flex min-w-0 flex-1 items-center gap-1" data-testid={`th-name-${col.name}`}>
+                                  <span className="truncate font-semibold">{hdr.primary}</span>
+                                  <Info className="h-3 w-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                <div className="space-y-0.5">
+                                  <div>类型：{hdr.typeText}</div>
+                                  <div className="text-[11px] text-muted-foreground">{col.nullable ? '可空' : '非空'} · 字段名 {col.name}</div>
+                                </div>
+                              </TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <span className="truncate flex-1 font-semibold" data-testid={`th-name-${col.name}`}>{hdr.primary}</span>
+                          )}
                           {cur && (cur.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5 shrink-0 text-primary" /> : <ArrowDown className="h-3.5 w-3.5 shrink-0 text-primary" />)}
                           {isDefaultSorted && (
                             <span className="inline-flex shrink-0 items-center text-muted-foreground" title="默认排序">
@@ -859,7 +989,7 @@ export default function TableView({
                           {sortable && !cur && !isDefaultSorted && <ArrowUpDown className="h-3 w-3 shrink-0 opacity-25 group-hover:opacity-60" />}
                         </div>
                         <div className="truncate text-[10px] font-normal text-muted-foreground">
-                          {col.display_name || col.label ? col.name : ''}
+                          {hdr.secondary}
                         </div>
                         <span
                           className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-primary/40"
@@ -887,13 +1017,19 @@ export default function TableView({
                 )}
                 {!dataQuery.isLoading && rows.length === 0 && !dataQuery.isError && (
                   <tr>
-                    <td colSpan={effectiveCols.length + 1 + (writable ? 1 : 0)} className="px-4 py-16 text-center">
-                      <div className="text-sm text-muted-foreground" data-testid="empty-state">
-                        {appliedFilters.length > 0 ? '没有符合当前筛选条件的数据' : '该数据表暂无数据'}
+                    <td colSpan={effectiveCols.length + 1 + (writable ? 1 : 0)} className="py-16">
+                      {/* 空状态内容按可见宽度 sticky 居中：列数/列宽变化时按钮不再左右漂移 */}
+                      <div
+                        className="flex flex-col items-center justify-center gap-3 px-4"
+                        style={viewportW > 0 ? { position: 'sticky', left: 0, width: viewportW } : undefined}
+                      >
+                        <div className="text-sm text-muted-foreground" data-testid="empty-state">
+                          {appliedFilters.length > 0 ? '没有符合当前筛选条件的数据' : '该数据表暂无数据'}
+                        </div>
+                        {appliedFilters.length > 0 && (
+                          <Button variant="outline" size="sm" onClick={clearFilters} data-testid="empty-clear-filter">清空筛选条件</Button>
+                        )}
                       </div>
-                      {appliedFilters.length > 0 && (
-                        <Button variant="outline" size="sm" className="mt-3" onClick={clearFilters} data-testid="empty-clear-filter">清空筛选条件</Button>
-                      )}
                     </td>
                   </tr>
                 )}
@@ -936,6 +1072,11 @@ export default function TableView({
                         const disp = formatCell(col, raw)
                         const newDisp = hasPending ? formatCell(col, edit.changes[col.name]) : null
                         const editableCell = writable && !del && col.editable && !col.masked
+                        // 放大查看：取当前展示值（有待提交修改时取修改后的值）
+                        const zoomRaw = hasPending ? edit.changes[col.name] : raw
+                        const zoomText = zoomRaw === null || zoomRaw === undefined
+                          ? '空'
+                          : (typeof zoomRaw === 'boolean' ? (zoomRaw ? '是' : '否') : String(zoomRaw))
                         return (
                           <td
                             key={col.name}
@@ -970,7 +1111,21 @@ export default function TableView({
                             <button
                               type="button"
                               className={cn(
-                                'pointer-events-none absolute top-1 z-10 inline-flex rounded bg-card/90 p-0.5 text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-accent hover:text-foreground focus:pointer-events-auto focus:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:opacity-100',
+                                'pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md border bg-card/90 text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-accent hover:text-foreground focus:pointer-events-auto focus:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:opacity-100',
+                                disp.align === 'right' ? 'left-9' : 'right-9',
+                              )}
+                              title="放大查看完整内容"
+                              aria-label={`放大查看 ${col.display_name || col.label || col.name} 的完整内容`}
+                              data-testid={`cell-zoom-${idx}-${col.name}`}
+                              onClick={(e) => { e.stopPropagation(); setFullText({ title: col.display_name || col.label || col.name, text: zoomText }) }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              <Maximize2 className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              className={cn(
+                                'pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md border bg-card/90 text-muted-foreground opacity-0 shadow-sm transition-opacity hover:bg-accent hover:text-foreground focus:pointer-events-auto focus:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:opacity-100',
                                 disp.align === 'right' ? 'left-1' : 'right-1',
                               )}
                               title="复制该单元格的值"
@@ -979,7 +1134,7 @@ export default function TableView({
                               onClick={(e) => { e.stopPropagation(); void copyCell(col, hasPending ? edit.changes[col.name] : raw) }}
                               onDoubleClick={(e) => e.stopPropagation()}
                             >
-                              <Copy className="h-3.5 w-3.5" />
+                              <Copy className="h-4 w-4" />
                             </button>
                           </td>
                         )
@@ -1202,17 +1357,29 @@ export default function TableView({
       />
 
       {/* full text viewer */}
-      {fullText && (
-        <Dialog open={true} onOpenChange={(v) => { if (!v) setFullText(null) }}>
-          <DialogContent className="max-w-2xl" data-testid="fulltext-dialog">
-            <DialogHeader>
-              <DialogTitle>{fullText.title} · 全文</DialogTitle>
-              <DialogDescription>共 {fullText.text.length} 个字符</DialogDescription>
-            </DialogHeader>
-            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--r-dialog-card)] border bg-muted/40 p-3 font-mono text-xs">{fullText.text}</pre>
-          </DialogContent>
-        </Dialog>
-      )}
+      {fullText && (() => {
+        // JSON 类字段放大查看时自动格式化，便于阅读长文本
+        let pretty = fullText.text
+        let isJson = false
+        try {
+          const parsed = JSON.parse(fullText.text)
+          if (parsed && typeof parsed === 'object') {
+            pretty = JSON.stringify(parsed, null, 2)
+            isJson = true
+          }
+        } catch { /* 非 JSON 文本按原样展示 */ }
+        return (
+          <Dialog open={true} onOpenChange={(v) => { if (!v) setFullText(null) }}>
+            <DialogContent className="max-w-2xl" data-testid="fulltext-dialog">
+              <DialogHeader>
+                <DialogTitle>{fullText.title} · 全文</DialogTitle>
+                <DialogDescription>共 {fullText.text.length} 个字符{isJson ? '（已按 JSON 格式化）' : ''}</DialogDescription>
+              </DialogHeader>
+              <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--r-dialog-card)] border bg-muted/40 p-3 font-mono text-xs">{pretty}</pre>
+            </DialogContent>
+          </Dialog>
+        )
+      })()}
 
       {/* export dialog */}
       {exportOpen && (
@@ -1225,6 +1392,7 @@ export default function TableView({
           filters={appliedFilters}
           sorts={sorts}
           canExport={canExport}
+          filterChips={appliedFilters.map((f) => displayFilterChip(f, colByName[f.column]))}
         />
       )}
     </div>

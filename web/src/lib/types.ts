@@ -87,6 +87,8 @@ export interface TablePref {
   default_sort_dir: '' | 'asc' | 'desc'
   columns_visible: string[] | null
   column_widths: Record<string, number>
+  /** 表头显示配置：name/comment/type 片段组合或 'default' */
+  header_display?: string
   last_filters: Filter[] | null
 }
 
@@ -176,7 +178,7 @@ export interface PermEntry {
   can_export: boolean
 }
 
-export type ScopeType = 'connection' | 'schema' | 'table'
+export type ScopeType = 'connection' | 'schema' | 'table' | 'columns'
 
 export interface PermScope {
   id?: string
@@ -185,6 +187,8 @@ export interface PermScope {
   scope_type: ScopeType
   schema_name: string
   table_name: string
+  /** scope_type='columns' 时生效：该表允许访问的字段名列表 */
+  columns?: string[]
   permission: 'read' | 'write'
   can_export: boolean
   updated_at?: string
@@ -194,6 +198,7 @@ export interface PermScopeInput {
   scope_type: ScopeType
   schema_name: string
   table_name: string
+  columns?: string[]
   permission: 'read' | 'write'
   can_export: boolean
 }

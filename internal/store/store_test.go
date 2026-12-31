@@ -252,6 +252,21 @@ func TestAuditAndPrefsAndSettings(t *testing.T) {
 	if string(got.LastFilters) != `[{"column":"status","op":"eq","value":"paid"}]` {
 		t.Errorf("last_filters = %s", string(got.LastFilters))
 	}
+	// 表头显示配置：空值回落为 default，保存后按原值读回
+	if got.HeaderDisplay != "default" {
+		t.Errorf("header_display default = %q, want default", got.HeaderDisplay)
+	}
+	p3 := &TablePref{UserID: u.ID, DatasourceID: d.ID, SchemaName: "public", TableName: "t_orders", HeaderDisplay: "name,comment,type"}
+	if err := st.SavePrefFields(ctx, p3); err != nil {
+		t.Fatalf("SavePrefFields 3: %v", err)
+	}
+	got3, err := st.GetPref(ctx, u.ID, d.ID, "public", "t_orders")
+	if err != nil || got3 == nil {
+		t.Fatalf("GetPref 3: %+v err=%v", got3, err)
+	}
+	if got3.HeaderDisplay != "name,comment,type" {
+		t.Errorf("header_display = %q, want name,comment,type", got3.HeaderDisplay)
+	}
 	if err := st.DeletePref(ctx, u.ID, d.ID, "public", "t_orders"); err != nil {
 		t.Fatalf("DeletePref: %v", err)
 	}

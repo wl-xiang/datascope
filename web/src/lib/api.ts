@@ -126,6 +126,17 @@ export const api = {
   schemas: (dsId: string) => request<{ items: SchemaInfo[] }>('GET', `/api/datasources/${enc(dsId)}/schemas`),
   tables: (dsId: string, schema: string, q?: string) =>
     request<{ items: TableInfo[] }>('GET', `/api/datasources/${enc(dsId)}/tables?schema=${enc(schema)}${q ? '&q=' + enc(q) : ''}`),
+  searchTables: (q: string) =>
+    request<{
+      items: {
+        ds_id: string
+        ds_name: string
+        schema: string
+        schema_display_name: string
+        name: string
+        display_name: string
+      }[]
+    }>('GET', `/api/datasources/search?q=${enc(q)}`),
   columns: (dsId: string, schema: string, table: string) =>
     request<{ items: Column[]; primary_key: string[]; editable: boolean; can_export?: boolean; table_display_name: string }>('GET', `${tablePath(dsId, schema, table)}/columns`),
   query: (dsId: string, schema: string, table: string, body: any, signal?: AbortSignal) =>

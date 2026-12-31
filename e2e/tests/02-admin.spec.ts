@@ -136,7 +136,7 @@ test.describe('管理员后台', () => {
       await page.getByTestId('perm-add-ds-btn').click()
     }
     await expect(aliceCard).toBeVisible()
-    await selectOption(page, `perm-scope-type-${DS_NAME}-0`, '整个数据源连接')
+    await selectOption(page, `perm-scope-type-${DS_NAME}-0`, '数据源级：整个数据源连接')
     await selectOption(page, `perm-rule-perm-${DS_NAME}-0`, '只读')
     const exp = page.getByTestId(`perm-rule-export-${DS_NAME}-0`)
     if (!(await exp.isChecked())) await exp.click()

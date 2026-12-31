@@ -100,3 +100,52 @@ func TestPermissionScopesMigrationAndReplace(t *testing.T) {
 		t.Fatalf("cascade delete failed, leftover scopes: %+v", left)
 	}
 }
+
+func TestPermissionScopeColumnsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "columns.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	u := &User{ID: "u1", Username: "alice", PasswordHash: "x", DisplayName: "Alice", Role: "user", Enabled: true}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	ds := &Datasource{
+		ID: "d1", Name: "列级授权库", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
+		Database: "db", Username: "u", PasswordEnc: []byte{0}, Options: map[string]any{}, Enabled: true,
+	}
+	if err := st.CreateDatasource(ctx, ds); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
+		return ReplaceUserDatasourceScopesTx(ctx, tx, "u1", "d1", []*PermScope{
+			{ScopeType: "columns", SchemaName: "public", TableName: "t_orders", Columns: []string{"amount", "id", "amount"}, Permission: "read"},
+		})
+	}); err != nil {
+		t.Fatalf("ReplaceUserDatasourceScopesTx(columns): %v", err)
+	}
+	got, err := st.ListUserDatasourcePermScopes(ctx, "u1", "d1")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("columns scope len=%d err=%v: %+v", len(got), err, got)
+	}
+	if got[0].ScopeType != "columns" || len(got[0].Columns) != 2 || got[0].Columns[0] != "amount" || got[0].Columns[1] != "id" {
+		t.Fatalf("columns not persisted/normalized: %+v", got[0])
+	}
+	// 连接级授权不携带字段
+	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
+		return ReplaceUserDatasourceScopesTx(ctx, tx, "u1", "d1", []*PermScope{
+			{ScopeType: "connection", Permission: "write", Columns: []string{"ignored"}},
+		})
+	}); err != nil {
+		t.Fatalf("ReplaceUserDatasourceScopesTx(connection): %v", err)
+	}
+	after, _ := st.ListUserDatasourcePermScopes(ctx, "u1", "d1")
+	if len(after) != 1 || len(after[0].Columns) != 0 {
+		t.Fatalf("connection scope must not carry columns: %+v", after)
+	}
+}

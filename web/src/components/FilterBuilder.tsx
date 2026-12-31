@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Column, Filter } from '../lib/types'
 import {
   FilterRow, filterToRow, opsForKind, needsValue, validateFilterRow, rowToFilter,
-  DATE_PRESETS, DatePreset, relativeDateRange, isDateColumn,
+  DATE_PRESETS, DatePreset, relativeDateRange, isDateColumn, opSymbol,
 } from '../lib/format'
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, cn } from './ui'
 import SearchableSelect from './SearchableSelect'
@@ -152,12 +152,18 @@ export default function FilterBuilder({
                   />
 
                   <Select value={row.op} onValueChange={(v) => updateRow(i, { op: v, value2: '' })}>
-                    <SelectTrigger className="w-[116px] shrink-0" title={opLabel} data-testid={`filter-op-${i}`}>
+                    <SelectTrigger className="w-[136px] shrink-0" title={opSymbol(row.op) ? `${opLabel}（${opSymbol(row.op)}）` : opLabel} data-testid={`filter-op-${i}`}>
                       <SelectValue placeholder="条件" />
                     </SelectTrigger>
                     <SelectContent>
                       {ops.map((o) => (
-                        <SelectItem key={o.value} value={o.value} title={o.label}>{o.label}</SelectItem>
+                        <SelectItem key={o.value} value={o.value} title={o.symbol ? `${o.label}（${o.symbol}）` : o.label}>
+                          {/* 符号用 aria-hidden 包裹：既直观展示 >= / <=，又不改变选项的可访问名称 */}
+                          <span className="inline-flex items-center gap-2">
+                            <span>{o.label}</span>
+                            {o.symbol && <span aria-hidden="true" className="font-mono text-[11px] text-muted-foreground">{o.symbol}</span>}
+                          </span>
+                        </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
